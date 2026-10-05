@@ -9,6 +9,7 @@ import { WORLD_LANGUAGES } from '../../shared/languages';
 import { DatePicker, ConfigProvider } from 'antd';
 import LocalizedTimePicker from '../components/common/LocalizedTimePicker';
 import dayjs, { Dayjs } from 'dayjs';
+import { workdayRange } from '../utils/workday';
 import arEG from 'antd/locale/ar_EG';
 import enUS from 'antd/locale/en_US';
 import frFR from 'antd/locale/fr_FR';
@@ -81,11 +82,11 @@ const SoldItems: React.FC = () => {
   const [expandedItem, setExpandedItem] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   // فلترة حرة بالتاريخ والوقت (مثل تقرير الاستهلاك — بدون فترات جاهزة تخفيفاً على الصفحة)
-  // الافتراضي: اليوم الحالي من 00:00 حتى الآن
-  const [dateRange, setDateRange] = useState<[Dayjs, Dayjs]>(() => ([
-    dayjs().set('hour', 0).set('minute', 0).set('second', 0).set('millisecond', 0),
-    dayjs(),
-  ]));
+  // الافتراضي: يوم العمل 07:00→07:00 بتوقيت المنشأة (موحد مع باقي التقارير)
+  const [dateRange, setDateRange] = useState<[Dayjs, Dayjs]>(() => {
+    const [start, end] = workdayRange();
+    return [start, end];
+  });
   const [timeRange, setTimeRange] = useState<[Dayjs, Dayjs]>(() => ([
     dayjs().set('hour', 0).set('minute', 0),
     dayjs(),
@@ -205,13 +206,15 @@ const SoldItems: React.FC = () => {
       const startDate = newDates[0]
         .set('hour', timeRange[0].hour())
         .set('minute', timeRange[0].minute())
-        .set('second', 0);
+        .set('second', 0)
+        .set('millisecond', 0);
       setDateRange([startDate, dateRange[1]]);
     } else if (type === 'end' && newDates[1]) {
       const endDate = newDates[1]
         .set('hour', timeRange[1].hour())
         .set('minute', timeRange[1].minute())
-        .set('second', 59);
+        .set('second', 59)
+        .set('millisecond', 999);
       setDateRange([dateRange[0], endDate]);
     }
   };
@@ -222,14 +225,18 @@ const SoldItems: React.FC = () => {
       const newStartTime = time;
       const newStartDate = dateRange[0]
         .set('hour', newStartTime.hour())
-        .set('minute', newStartTime.minute());
+        .set('minute', newStartTime.minute())
+        .set('second', 0)
+        .set('millisecond', 0);
       setTimeRange([newStartTime, timeRange[1]]);
       setDateRange([newStartDate, dateRange[1]]);
     } else {
       const newEndTime = time;
       const newEndDate = dateRange[1]
         .set('hour', newEndTime.hour())
-        .set('minute', newEndTime.minute());
+        .set('minute', newEndTime.minute())
+        .set('second', 59)
+        .set('millisecond', 999);
       setTimeRange([timeRange[0], newEndTime]);
       setDateRange([dateRange[0], newEndDate]);
     }

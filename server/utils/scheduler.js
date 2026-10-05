@@ -307,22 +307,30 @@ const generateMonthlyReportForOrganization = async (organization) => {
         const startTimeStr = organization.reportSettings?.dailyReportStartTime || "08:00";
         const [startHour, startMinute] = startTimeStr.split(':').map(Number);
 
-        // Calculate the monthly report period based on organization's configured time
-        // End: First day of current month at configured time
-        const endOfReport = new Date(now.getFullYear(), now.getMonth(), 1);
-        endOfReport.setHours(startHour, startMinute || 0, 0, 0);
-        
-        // If we haven't reached the configured time on the 1st yet, use last month
-        if (now < endOfReport) {
-            endOfReport.setMonth(endOfReport.getMonth() - 1);
-        }
-        
         // Get organization timezone (default to Africa/Cairo if not set)
         const orgTimezone = organization.timezone || 'Africa/Cairo';
-        
+
+        // Calculate the monthly report period in the ORG wall clock (DST-safe).
+        // End: First day of current month at configured time.
+        // يوم 1 لا يصادف تحول DST أبدًا — فإضافة الساعات للـ UTC آمنة هنا.
+        const { wallParts, wallDayStartUtc } = await import('./tzDay.js');
+        const atWall = (y, m, d, H, M) =>
+            new Date(wallDayStartUtc(y, m, d, orgTimezone).getTime() + H * 3600000 + (M || 0) * 60000);
+        const w = wallParts(now, orgTimezone);
+        let endOfReport = atWall(w.y, w.m, 1, startHour, startMinute);
+
+        // If we haven't reached the configured time on the 1st yet, use last month
+        if (now < endOfReport) {
+            const pm = w.m === 1 ? 12 : w.m - 1;
+            const py = w.m === 1 ? w.y - 1 : w.y;
+            endOfReport = atWall(py, pm, 1, startHour, startMinute);
+        }
+
         // Start: First day of previous month at configured time
-        const startOfReport = new Date(endOfReport);
-        startOfReport.setMonth(startOfReport.getMonth() - 1);
+        const ew = wallParts(endOfReport, orgTimezone);
+        const sm = ew.m === 1 ? 12 : ew.m - 1;
+        const sy = ew.m === 1 ? ew.y - 1 : ew.y;
+        const startOfReport = atWall(sy, sm, 1, startHour, startMinute);
 
         // Format dates for logging
         const formatForLog = (date) => {
@@ -1036,25 +1044,27 @@ const initializeOrganizationMonthlyReportSchedules = async () => {
         );
         
         const now = new Date();
-        const currentDay = now.getDate();
+        const { wallParts: wpMissed, wallDayStartUtc: wdsuMissed } = await import('./tzDay.js');
         let missedMonthlyReports = 0;
-        
+
         for (const organization of organizations) {
             scheduleMonthlyReportForOrganization(organization);
-            
-            // Check if we missed this month's report (if today is 1st and report wasn't sent yet)
-            if (currentDay === 1) {
+
+            // Check if we missed this month's report — بتوقيت wall كل منظمة
+            const missedTz = organization.timezone || 'Africa/Cairo';
+            const wnow = wpMissed(now, missedTz);
+            if (wnow.d === 1) {
                 const lastMonthlyReport = organization.reportSettings?.lastMonthlyReportSentAt;
-                const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-                
+                const thisMonth = wdsuMissed(wnow.y, wnow.m, 1, missedTz);
+
                 // Check if report was already sent this month
                 const alreadySentThisMonth = lastMonthlyReport && new Date(lastMonthlyReport) >= thisMonth;
-                
+
                 if (!alreadySentThisMonth) {
                     const sendTimeStr = organization.reportSettings?.dailyReportSendTime || "09:00";
                     const [sendHour, sendMinute] = sendTimeStr.split(':').map(Number);
                     const sendTime = sendHour * 60 + sendMinute;
-                    const currentTime = now.getHours() * 60 + now.getMinutes();
+                    const currentTime = wnow.h * 60 + wnow.mi;
                     
                     // If scheduled time has passed today, send it now
                     if (currentTime > sendTime) {
@@ -1063,7 +1073,7 @@ const initializeOrganizationMonthlyReportSchedules = async () => {
                             {
                                 organizationId: organization._id,
                                 scheduledTime: sendTimeStr,
-                                currentTime: `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}`,
+                                currentTime: `${wnow.h}:${String(wnow.mi).padStart(2, '0')}`,
                                 lastSentAt: lastMonthlyReport ? lastMonthlyReport.toLocaleString('ar-EG') : 'never'
                             }
                         );
@@ -1234,8 +1244,8 @@ export const initializeScheduler = () => {
     cron.schedule("0 */6 * * *", updateOverdueItems);
     Logger.info("✅ Overdue items update scheduled: every 6 hours");
 
-    // Create recurring costs daily at midnight
-    cron.schedule("0 0 * * *", createRecurringCosts);
+    // Create recurring costs daily at midnight Cairo time (due-check is instant-based)
+    cron.schedule("0 0 * * *", createRecurringCosts, { timezone: "Africa/Cairo" });
     Logger.info("✅ Recurring costs creation scheduled: daily at midnight");
 
     // Create database backup every hour (into the user-chosen dir)

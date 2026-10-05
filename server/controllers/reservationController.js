@@ -12,11 +12,19 @@ export const getReservations = async (req, res) => {
         const query = { ...organizationFilter(req.user) };
 
         if (date) {
-            const start = new Date(date);
-            start.setHours(0, 0, 0, 0);
-            const end = new Date(date);
-            end.setHours(23, 59, 59, 999);
-            query.date = { $gte: start, $lte: end };
+            // يوم الحجز بتوقيت المنشأة (DST-safe) — لا توقيت السيرفر
+            const { dayBoundsInTz, orgTzFromReq } = await import("../utils/tzDay.js");
+            const tz = await orgTzFromReq(req);
+            const b = dayBoundsInTz(String(date).slice(0, 10), tz);
+            if (b) {
+                query.date = { $gte: b.start, $lte: b.end };
+            } else {
+                const start = new Date(date);
+                start.setHours(0, 0, 0, 0);
+                const end = new Date(date);
+                end.setHours(23, 59, 59, 999);
+                query.date = { $gte: start, $lte: end };
+            }
         }
 
         if (status) {

@@ -40,6 +40,9 @@ interface Props {
   onPrepPrint?: (bill: Bill) => void | Promise<void>;
   // حفظ ثم إدارة الدفع (نافذة الإدارة فيها الدفع المقسوم) — الزر يظهر فقط عند تمريرها.
   onSaveAndManage?: (bill: Bill) => void;
+  // زر دفع الجلسات — يظهر فقط عند تمريره مع فاتورة بها جلسات.
+  onPaySessions?: (bill: Bill) => void;
+  showPaySessions?: boolean;
   // طباعة مزدوجة: أي زر طباعة/دفع يطبع التحضير والفاتورة معاً (حسب إعداد الدليفري/التيك أوي)
   printBothTogether?: boolean;
 }
@@ -49,7 +52,7 @@ function createItemKey(name: string, price: number, menuItem?: string, variant?:
   return `name:${name}|${price}|${variant || ''}`;
 }
 
-const BillItemsEditModal: React.FC<Props> = ({ isOpen, onClose, bill, menuItems, menuSections, menuCategories, onSuccess, getCategoriesForSection: propGetCats, getItemsForCategory: propGetItems, onPrepPrint, printBothTogether = false, onSaveAndManage }) => {
+const BillItemsEditModal: React.FC<Props> = ({ isOpen, onClose, bill, menuItems, menuSections, menuCategories, onSuccess, getCategoriesForSection: propGetCats, getItemsForCategory: propGetItems, onPrepPrint, printBothTogether = false, onSaveAndManage, onPaySessions, showPaySessions = false }) => {
   const { t, i18n } = useTranslation();
   const { isRTL } = useLanguage();
   const [items, setItems] = useState<AggregatedEditItem[]>([]);
@@ -1123,6 +1126,12 @@ const BillItemsEditModal: React.FC<Props> = ({ isOpen, onClose, bill, menuItems,
                           <button onClick={handleSaveAndManage} disabled={saving || loadingBill}
                             className="w-full min-h-[50px] py-3 bg-gradient-to-r from-slate-600 via-slate-700 to-slate-800 hover:from-slate-700 hover:via-slate-800 hover:to-slate-900 text-white font-black text-sm rounded-xl flex items-center justify-center gap-1.5 shadow-lg border-2 border-slate-400 transition-all active:scale-[0.98] disabled:opacity-50">
                               <Settings className="h-4 w-4" />{t('billEdit.saveAndManage', 'حفظ وإدارة الدفع')}
+                            </button>
+                        )}
+                        {onPaySessions && showPaySessions && (
+                          <button onClick={() => onPaySessions(fullBill || bill)} disabled={saving || loadingBill}
+                            className="w-full min-h-[50px] py-3 bg-gradient-to-r from-cyan-600 via-sky-600 to-cyan-700 hover:from-cyan-700 hover:via-sky-700 hover:to-cyan-800 text-white font-black text-sm rounded-xl flex items-center justify-center gap-1.5 shadow-lg border-2 border-cyan-300 transition-all active:scale-[0.98] disabled:opacity-50">
+                              <span className="text-lg leading-none">🎮</span>{t('billEdit.paySessions', 'دفع الجلسات')}
                             </button>
                         )}
                         </div>

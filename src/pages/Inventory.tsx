@@ -18,6 +18,7 @@ import arEG from 'antd/locale/ar_EG';
 import enUS_antd from 'antd/locale/en_US';
 import frFR from 'antd/locale/fr_FR';
 import dayjs from 'dayjs';
+import { wallStamp, wallMonth, wallYear } from '../utils/workday';
 import 'dayjs/locale/ar';
 import 'dayjs/locale/en';
 import 'dayjs/locale/fr';
@@ -452,22 +453,19 @@ const Inventory = () => {
         return false;
       }
 
-      // Date filter on creation date
-      const created = (item as any).createdAt ? new Date((item as any).createdAt) : null;
+      // Date filter on creation date — مقارنة بساعة حائط المنشأة (DST-safe)
+      const created = (item as any).createdAt ? wallStamp((item as any).createdAt) : '';
       if (dateFilterType === 'range') {
-        if (filterDateFrom && (!created || created < new Date(filterDateFrom + 'T00:00:00'))) {
+        if (filterDateFrom && (!created || created < filterDateFrom + ' 00:00:00')) {
           return false;
         }
-        if (filterDateTo && (!created || created > new Date(filterDateTo + 'T23:59:59'))) {
+        if (filterDateTo && (!created || created > filterDateTo + ' 23:59:59')) {
           return false;
         }
       } else if (dateFilterType === 'month' && filterMonth) {
-        if (!created) return false;
-        const ym = `${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}`;
-        if (ym !== filterMonth) return false;
+        if (!created || wallMonth((item as any).createdAt) !== filterMonth) return false;
       } else if (dateFilterType === 'year' && filterYear) {
-        if (!created) return false;
-        if (String(created.getFullYear()) !== filterYear) return false;
+        if (!created || wallYear((item as any).createdAt) !== filterYear) return false;
       }
       
       return true;

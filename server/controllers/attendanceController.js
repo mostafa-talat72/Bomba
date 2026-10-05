@@ -110,8 +110,12 @@ export const getAttendanceByMonth = async (req, res) => {
     const { employeeId, month } = req.params;
     
     const [year, monthNum] = month.split('-');
-    const startDate = new Date(year, monthNum - 1, 1);
-    const endDate = endOfMonth(startDate);
+    // حدود الشهر بتوقيت المنشأة (DST-safe)
+    const { monthBoundsInTz, orgTzFromReq } = await import("../utils/tzDay.js");
+    const tz = await orgTzFromReq(req);
+    const mb = monthBoundsInTz(`${year}-${String(monthNum).padStart(2, '0')}`, tz);
+    const startDate = (mb && mb.start) || new Date(year, monthNum - 1, 1);
+    const endDate = (mb && mb.end) || endOfMonth(startDate);
     
     const attendance = await Attendance.find({
       employeeId,

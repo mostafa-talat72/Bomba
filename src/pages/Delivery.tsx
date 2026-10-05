@@ -1,4 +1,20 @@
 import { useState, useEffect, useMemo, memo, useRef } from 'react';
+import dayjs, { Dayjs } from 'dayjs';
+import { ConfigProvider, DatePicker } from 'antd';
+import arEG from 'antd/locale/ar_EG';
+import enUS from 'antd/locale/en_US';
+import frFR from 'antd/locale/fr_FR';
+import LocalizedTimePicker from '../components/common/LocalizedTimePicker';
+import { workdayRange } from '../utils/workday';
+
+const getAntdLocale = (language: string) => {
+  switch (language) {
+    case 'ar': return arEG;
+    case 'en': return enUS;
+    case 'fr': return frFR;
+    default: return arEG;
+  }
+};
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { useTranslation } from 'react-i18next';
@@ -19,7 +35,7 @@ import PaymentManagementModal from '../components/tables/PaymentManagementModal'
 import type { PaymentMethod } from '../utils/paymentMethod';
 import type { CashDrawer } from '../utils/paymentDrawer';
 import { canDeleteBill, canApplyManualDiscount, canMoveBillDeliveryToTable, canCreateDelivery, canEditDelivery, canPayFullDelivery, canPayPartialDelivery } from '../utils/permissionHelper';
-import { Search, Plus, Phone, User } from 'lucide-react';
+import { Search, Plus, Phone, User, CalendarDays } from 'lucide-react';
 import { isSoundEnabled, playWarnBeep, playDangerBeep } from '../utils/sound';
 import { canViewCustomerContacts } from '../utils/permissionHelper';
 import { isMobileDevice } from '../utils/deviceDetect';
@@ -254,6 +270,44 @@ const Delivery = () => {
   const [billFilter, setBillFilter] = useState<'unpaid' | 'paid' | 'all'>('unpaid');
   const billFilterRef = useRef(billFilter);
   billFilterRef.current = billFilter;
+  // فلتر التاريخ/الوقت — يُطبق فقط مع (مدفوعة/الكل) لتقليل التحميل؛ غير المدفوعة تجلب الكل
+  const [dateRange, setDateRange] = useState<[Dayjs, Dayjs]>(() => {
+    const [start, end] = workdayRange();
+    return [start, end];
+  });
+  const [timeRange, setTimeRange] = useState<[Dayjs, Dayjs]>(() => ([
+    dayjs().set('hour', 7).set('minute', 0).set('second', 0).set('millisecond', 0),
+    dayjs().set('hour', 7).set('minute', 0).set('second', 0).set('millisecond', 0),
+  ]));
+  const dateRangeRef = useRef(dateRange);
+  dateRangeRef.current = dateRange;
+  const datedMode = billFilter !== 'unpaid';
+  const handleDateChange = (newDates: [Dayjs | null, Dayjs | null] | null, type: 'start' | 'end') => {
+    if (!newDates) return;
+    if (type === 'start' && newDates[0]) {
+      const s = newDates[0].set('hour', timeRange[0].hour()).set('minute', timeRange[0].minute()).set('second', 0).set('millisecond', 0);
+      if (s.valueOf() > dateRange[1].valueOf()) return;
+      setDateRange([s, dateRange[1]]);
+    } else if (type === 'end' && newDates[1]) {
+      const e = newDates[1].set('hour', timeRange[1].hour()).set('minute', timeRange[1].minute()).set('second', 59).set('millisecond', 999);
+      if (dateRange[0].valueOf() > e.valueOf()) return;
+      setDateRange([dateRange[0], e]);
+    }
+  };
+  const handleTimeChange = (time: Dayjs | null, type: 'start' | 'end') => {
+    if (!time) return;
+    if (type === 'start') {
+      const s = dateRange[0].set('hour', time.hour()).set('minute', time.minute()).set('second', 0).set('millisecond', 0);
+      if (s.valueOf() > dateRange[1].valueOf()) return;
+      setTimeRange([time, timeRange[1]]);
+      setDateRange([s, dateRange[1]]);
+    } else {
+      const e = dateRange[1].set('hour', time.hour()).set('minute', time.minute()).set('second', 59).set('millisecond', 999);
+      if (dateRange[0].valueOf() > e.valueOf()) return;
+      setTimeRange([timeRange[0], time]);
+      setDateRange([dateRange[0], e]);
+    }
+  };
   const searchRef = useRef('');
   searchRef.current = debouncedSearch;
   // فلتر مرحلة التوصيل: الكل / جديد / في الطريق / تم
@@ -367,6 +421,12 @@ const Delivery = () => {
         if (!billMatchesQuery(b, searchRef.current)) return false;
         const f = billFilterRef.current;
         const searching = searchRef.current.trim().length > 0;
+        // في وضع التاريخ (مدفوعة/الكل): تجاهل ما خارج النطاق الزمني
+        if (f !== 'unpaid') {
+          const t = new Date(b.createdAt).getTime();
+          const dr = dateRangeRef.current;
+          if (t < dr[0].valueOf() || t > dr[1].valueOf()) return false;
+        }
         if (f === 'paid') { if (b.status !== 'paid') return false; }
         else if (f === 'all' || searching) { /* أي حالة دفع أثناء البحث */ }
         else if (['paid', 'cancelled'].includes(b.status)) return false;
@@ -480,9 +540,10 @@ const Delivery = () => {
   useEffect(() => { const t = setTimeout(() => setDebouncedSearch(search), 150); return () => clearTimeout(t); }, [search]);
 
   // ── Infinite scroll من السيرفر (25/صفحة) بدل الجلب الكامل ──
+  // التاريخ يُرسل فقط مع (مدفوعة/الكل)؛ غير المدفوعة تجلب الكل كما هي
   const feed = useInfiniteList<any>({
     pageSize: 25,
-    depsKey: `${debouncedSearch.trim()}|${billFilter}|${deliveryStatus}`,
+    depsKey: `${debouncedSearch.trim()}|${billFilter}|${deliveryStatus}|${datedMode ? dateRange[0].toISOString() + dateRange[1].toISOString() : ''}`,
     getId: (b: any) => String(b?._id || b?.id || ''),
     fetchPage: async (pageNum, limitNum) => {
       const searching = debouncedSearch.trim().length > 0;
@@ -496,6 +557,7 @@ const Delivery = () => {
         page: pageNum,
         limit: limitNum,
         mode: 'list',
+        ...(datedMode ? { startDate: dateRange[0].toISOString(), endDate: dateRange[1].toISOString() } : {}),
       });
       if (res && res.success === false) throw new Error(res.message || t('delivery.notifications.searchFailed'));
       return { items: res?.data || [], total: res?.total ?? 0, hasMore: res?.hasMore ?? false };
@@ -1146,6 +1208,33 @@ const Delivery = () => {
           ) : null}
         </div>
       </div>
+      {/* فلتر التاريخ/الوقت — يظهر فقط مع (مدفوعة/الكل)؛ غير المدفوعة تجلب الكل */}
+      {datedMode && (
+        <ConfigProvider locale={getAntdLocale(i18n.language)} direction={i18n.language === 'ar' ? 'rtl' : 'ltr'}>
+          <div className="grid gap-2 sm:grid-cols-2 bg-white dark:bg-gray-800 rounded-2xl shadow border border-gray-200 dark:border-gray-700 p-3">
+            <div className="flex items-center gap-2 bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2">
+              <CalendarDays className="h-4 w-4 text-violet-500 flex-shrink-0" />
+              <div className="flex-1 min-w-0">
+                <div className="text-[11px] font-bold text-gray-500 dark:text-gray-400">{t('bills.from', 'من')}</div>
+                <div className="flex gap-1.5 items-center">
+                  <DatePicker value={dateRange[0]} onChange={(d) => handleDateChange([d, dateRange[1]], 'start')} className="flex-1 min-w-0" />
+                  <LocalizedTimePicker value={timeRange[0]} onChange={(tm) => handleTimeChange(tm, 'start')} className="w-24" />
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2">
+              <CalendarDays className="h-4 w-4 text-emerald-500 flex-shrink-0" />
+              <div className="flex-1 min-w-0">
+                <div className="text-[11px] font-bold text-gray-500 dark:text-gray-400">{t('bills.to', 'إلى')}</div>
+                <div className="flex gap-1.5 items-center">
+                  <DatePicker value={dateRange[1]} onChange={(d) => handleDateChange([dateRange[0], d], 'end')} className="flex-1 min-w-0" />
+                  <LocalizedTimePicker value={timeRange[1]} onChange={(tm) => handleTimeChange(tm, 'end')} className="w-24" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </ConfigProvider>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {feed.items.map((bill: any) => (

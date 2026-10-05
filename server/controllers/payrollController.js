@@ -13,8 +13,12 @@ import { dailyRateOf, countWorkedDays, overtimeRateOf, advanceInstallment, isAdv
 // Helper: Calculate payroll
 const calculatePayroll = async (employee, month, year, organizationId) => {
   const monthStr = `${year}-${month.toString().padStart(2, '0')}`;
-  const startDate = new Date(year, month - 1, 1);
-  const endDate = endOfMonth(startDate);
+  // حدود الشهر بتوقيت المنشأة (DST-safe)
+  const { monthBoundsInTz, orgTzById } = await import('../utils/tzDay.js');
+  const tz = await orgTzById(organizationId);
+  const mb = monthBoundsInTz(monthStr, tz);
+  const startDate = (mb && mb.start) || new Date(year, month - 1, 1);
+  const endDate = (mb && mb.end) || endOfMonth(startDate);
   
   // جلب الحضور
   const attendance = await Attendance.find({
@@ -900,19 +904,22 @@ export const getPayrollSummaryData = async (organizationId, month, year) => {
     }
     
     // Calculate date range
-    const monthNum = month ? parseInt(month) : new Date().getMonth() + 1;
-    const yearNum = year ? parseInt(year) : new Date().getFullYear();
+    const { monthBoundsInTz, endOfTodayInTz, wallParts, orgTzFromReq } = await import("../utils/tzDay.js");
+    const tz = await orgTzFromReq(req);
+    const nowW = wallParts(new Date(), tz);
+    const monthNum = month ? parseInt(month) : nowW.m;
+    const yearNum = year ? parseInt(year) : nowW.y;
     const monthStr = `${yearNum}-${monthNum.toString().padStart(2, '0')}`;
-    
-    // Create dates in local timezone to avoid timezone issues
-    const startDate = new Date(yearNum, monthNum - 1, 1, 0, 0, 0, 0);
-    
+
+    // حدود الشهر بتوقيت المنشأة (DST-safe) — لا منتصف ليل السيرفر
+    const mb = monthBoundsInTz(monthStr, tz);
+    const startDate = (mb && mb.start) || new Date(yearNum, monthNum - 1, 1, 0, 0, 0, 0);
+
     // Determine end date
-    const today = new Date();
-    const isCurrentMonth = (today.getMonth() + 1 === monthNum && today.getFullYear() === yearNum);
-    const endDate = isCurrentMonth 
-      ? new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59, 999)
-      : new Date(yearNum, monthNum, 0, 23, 59, 59, 999);
+    const isCurrentMonth = (nowW.m === monthNum && nowW.y === yearNum);
+    const endDate = isCurrentMonth
+      ? endOfTodayInTz(tz)
+      : ((mb && mb.end) || new Date(yearNum, monthNum, 0, 23, 59, 59, 999));
     
     // Get total days in the month for absence calculation
     const daysInMonth = getDaysInMonth(new Date(yearNum, monthNum - 1));

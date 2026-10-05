@@ -5,6 +5,7 @@ import { toast } from 'react-toastify';
 import ConfirmModal from '../components/ConfirmModal';
 import { useApp } from '../context/AppContext';
 import { canManageShifts } from '../utils/permissionHelper';
+import { orgTz } from '../utils/workday';
 import api from '../services/api';
 
 // In-app notice (replaces blocking browser alert): error by default.
@@ -25,8 +26,8 @@ const Shifts = () => {
   const [notes, setNotes] = useState('');
 
   const fmtDate = (d: any) => {
-    if (!d) return '—';
-    try { return new Date(d).toLocaleString(i18n.language === 'ar' ? 'ar-EG' : i18n.language); } catch { return '—'; }
+    if (!d) return '--';
+    try { return new Date(d).toLocaleString(i18n.language === 'ar' ? 'ar-EG' : i18n.language, { timeZone: orgTz() }); } catch { return '--'; }
   };
 
   const load = useCallback(async () => {

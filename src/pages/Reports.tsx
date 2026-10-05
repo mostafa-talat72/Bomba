@@ -8,6 +8,7 @@ import arEG from 'antd/locale/ar_EG';
 import enUS_antd from 'antd/locale/en_US';
 import frFR from 'antd/locale/fr_FR';
 import dayjs, { Dayjs } from 'dayjs';
+import { workdayRange, getOrgWallDate } from '../utils/workday';
 import 'dayjs/locale/ar';
 import 'dayjs/locale/en';
 import 'dayjs/locale/fr';
@@ -960,18 +961,16 @@ const Reports = () => {
 
   // لغير المصرح: فلتر مخصص فقط بتاريخ/وقت 07:00 مثل تقرير الاستهلاك
   const defaultCustomRange: [Dayjs, Dayjs] = (() => {
-    const now = dayjs();
-    const start = now.hour() < 7 ? now.subtract(1, 'day').hour(7).minute(0).second(0).millisecond(0) : now.hour(7).minute(0).second(0).millisecond(0);
-    const end = start.add(1, 'day').subtract(1, 'second');
+    const [start, end] = workdayRange();
     return [start, end];
   })();
 
   // أنواع الفلاتر وحالاتها
   const [filterType, setFilterType] = useState<'period' | 'daily' | 'monthly' | 'yearly' | 'custom'>(() => (canEditFilters ? 'period' : 'custom'));
   const [selectedPeriod, setSelectedPeriod] = useState('today');
-  const [customDay, setCustomDay] = useState(() => format(new Date(), 'yyyy-MM-dd'));
-  const [customMonth, setCustomMonth] = useState(() => format(new Date(), 'yyyy-MM'));
-  const [customYear, setCustomYear] = useState(() => new Date().getFullYear().toString());
+  const [customDay, setCustomDay] = useState(() => format(getOrgWallDate(), 'yyyy-MM-dd'));
+  const [customMonth, setCustomMonth] = useState(() => format(getOrgWallDate(), 'yyyy-MM'));
+  const [customYear, setCustomYear] = useState(() => getOrgWallDate().getFullYear().toString());
   
   // Custom date and time filter states — لغير المصرح مثبتة 07:00→07:00 مثل الاستهلاك
   const [dateRange, setDateRange] = useState<[Dayjs, Dayjs]>(() => canEditFilters
@@ -987,11 +986,9 @@ const Reports = () => {
   const [showProfit, setShowProfit] = useState(true);
   const [showCosts, setShowCosts] = useState(true);
 
-  // الحصول على تاريخ اليوم بتوقيت مصر
+  // الحصول على تاريخ اليوم بتوقيت المنشأة — DST-safe (بدل +2 الثابت الذي يكسر صيفًا)
   const getEgyptTime = useCallback((): Date => {
-    const now = new Date();
-    const egyptOffset = 2 * 60 * 60 * 1000; // توقيت مصر +2
-    return new Date(now.getTime() + (now.getTimezoneOffset() * 60 * 1000) + egyptOffset);
+    return getOrgWallDate();
   }, []);
 
   // Handle date change while preserving time — محمي لغير المصرح
@@ -1003,14 +1000,16 @@ const Reports = () => {
       const startDate = date
         .set('hour', timeRange[0].hour())
         .set('minute', timeRange[0].minute())
-        .set('second', 0);
+        .set('second', 0)
+        .set('millisecond', 0);
       if (!guardRangePair(startDate, dateRange[1])) return;
       setDateRange([startDate, dateRange[1]]);
     } else {
       const endDate = date
         .set('hour', timeRange[1].hour())
         .set('minute', timeRange[1].minute())
-        .set('second', 59);
+        .set('second', 59)
+        .set('millisecond', 999);
       if (!guardRangePair(dateRange[0], endDate)) return;
       setDateRange([dateRange[0], endDate]);
     }
@@ -1034,7 +1033,8 @@ const Reports = () => {
       const newStartDate = dateRange[0]
         .set('hour', newStartTime.hour())
         .set('minute', newStartTime.minute())
-        .set('second', 0);
+        .set('second', 0)
+        .set('millisecond', 0);
       if (!guardRangePair(newStartDate, dateRange[1])) return;
       setTimeRange([newStartTime, timeRange[1]]);
       setDateRange([newStartDate, dateRange[1]]);
@@ -1043,7 +1043,8 @@ const Reports = () => {
       const newEndDate = dateRange[1]
         .set('hour', newEndTime.hour())
         .set('minute', newEndTime.minute())
-        .set('second', 59);
+        .set('second', 59)
+        .set('millisecond', 999);
       if (!guardRangePair(dateRange[0], newEndDate)) return;
       setTimeRange([timeRange[0], newEndTime]);
       setDateRange([dateRange[0], newEndDate]);
@@ -1077,7 +1078,8 @@ const Reports = () => {
         endDate: dateRange[1].toISOString()
       };
     } else if (filterType === 'daily') {
-      const selectedDay = new Date(customDay);
+      // تحليل محلي (بلا UTC) ليتوافق مع فضاء ساعة الحائط
+      const selectedDay = new Date(customDay + 'T00:00:00');
       startDate = startOfDay(selectedDay);
       endDate = endOfDay(selectedDay);
     } else if (filterType === 'monthly') {
@@ -1102,10 +1104,10 @@ const Reports = () => {
         startDate = addDays(startOfDay(now), -daysFromSaturday);
         endDate = endOfDay(now);
       } else if (selectedPeriod === 'last7') {
-        startDate = addDays(now, -6);
+        startDate = startOfDay(addDays(now, -6));
         endDate = now;
       } else if (selectedPeriod === 'last30') {
-        startDate = addDays(now, -29);
+        startDate = startOfDay(addDays(now, -29));
         endDate = now;
       } else if (selectedPeriod === 'thisMonth') {
         startDate = startOfMonth(now);
@@ -1129,7 +1131,7 @@ const Reports = () => {
       const s = new Date(startDate);
       s.setHours(timeRange[0].hour(), timeRange[0].minute(), 0, 0);
       const e = new Date(endDate);
-      e.setHours(timeRange[1].hour(), timeRange[1].minute(), 59, 0);
+      e.setHours(timeRange[1].hour(), timeRange[1].minute(), 59, 999);
       if (e.getTime() > s.getTime()) {
         startDate = s;
         endDate = e;

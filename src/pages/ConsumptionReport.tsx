@@ -18,6 +18,7 @@ import {
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import dayjs, { Dayjs } from 'dayjs';
+import { workdayRange } from '../utils/workday';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 import isSameOrBefore from 'dayjs/plugin/isSameOrBefore';
 import 'dayjs/locale/ar';
@@ -132,11 +133,7 @@ const ConsumptionReport = () => {
   }, []);
   
   const [dateRange, setDateRange] = useState<[Dayjs, Dayjs]>(() => {
-    const now = dayjs();
-    const start = now.hour() < 7
-      ? now.subtract(1, 'day').hour(7).minute(0).second(0).millisecond(0)
-      : now.hour(7).minute(0).second(0).millisecond(0);
-    const end = start.add(1, 'day').subtract(1, 'millisecond');
+    const [start, end] = workdayRange();
     return [start, end];
   });
   const [timeRange, setTimeRange] = useState<[Dayjs, Dayjs]>([
@@ -976,14 +973,16 @@ const ConsumptionReport = () => {
       const startDate = newDates[0]
         .set('hour', timeRange[0].hour())
         .set('minute', timeRange[0].minute())
-        .set('second', 0);
+        .set('second', 0)
+        .set('millisecond', 0);
       if (!guardRangePair(startDate, dateRange[1])) return;
       setDateRange([startDate, dateRange[1]]);
     } else if (type === 'end' && newDates[1]) {
       const endDate = newDates[1]
         .set('hour', timeRange[1].hour())
         .set('minute', timeRange[1].minute())
-        .set('second', 59);
+        .set('second', 59)
+        .set('millisecond', 999);
       if (!guardRangePair(dateRange[0], endDate)) return;
       setDateRange([dateRange[0], endDate]);
     }
@@ -997,7 +996,9 @@ const ConsumptionReport = () => {
       const newStartTime = time;
       const newStartDate = dateRange[0]
         .set('hour', newStartTime.hour())
-        .set('minute', newStartTime.minute());
+        .set('minute', newStartTime.minute())
+        .set('second', 0)
+        .set('millisecond', 0);
       if (!guardRangePair(newStartDate, dateRange[1])) return;
       setTimeRange([newStartTime, timeRange[1]]);
       setDateRange([newStartDate, dateRange[1]]);
@@ -1005,7 +1006,9 @@ const ConsumptionReport = () => {
       const newEndTime = time;
       const newEndDate = dateRange[1]
         .set('hour', newEndTime.hour())
-        .set('minute', newEndTime.minute());
+        .set('minute', newEndTime.minute())
+        .set('second', 59)
+        .set('millisecond', 999);
       if (!guardRangePair(dateRange[0], newEndDate)) return;
       setTimeRange([timeRange[0], newEndTime]);
       setDateRange([dateRange[0], newEndDate]);

@@ -8,6 +8,9 @@ import MenuCategory from "../models/MenuCategory.js";
 import MenuSection from "../models/MenuSection.js";
 import mongoose from "mongoose";
 import { getDateRange } from "../utils/helpers.js";
+import { orgTzFromReq } from "../utils/tzDay.js";
+// منطقة المنشأة للفلاتر الزمنية (كاش دقيقة) — تُمرر لـ getDateRange
+const reqTz = (req) => orgTzFromReq(req).catch(() => null);
 import {
     exportToExcel,
     exportToPDF,
@@ -23,7 +26,7 @@ import { getOrganizationId } from "../utils/organization.js";
 export const getDashboardStats = async (req, res) => {
     try {
         const filter = req.query;
-        const { startDate, endDate } = getDateRange(filter);
+        const { startDate, endDate } = getDateRange(filter, await reqTz(req));
         const reportOrderIds = await getReportEligibleOrderIds(req.user.organization, { startDate, endDate });
 
         // كل التجميعات متوازية بلا تسلسل — نفس البيانات الكاملة لكن 150ms بدل 800ms
@@ -161,11 +164,12 @@ export const getDashboardStats = async (req, res) => {
 export const getSalesReport = async (req, res) => {
     try {
         const { groupBy = "day", ...filter } = req.query;
-        const { startDate, endDate } = getDateRange(filter);
+        const { startDate, endDate } = getDateRange(filter, await reqTz(req));
         // Calculate previous period for comparison
         const periodDuration = endDate - startDate;
         const previousStartDate = new Date(startDate.getTime() - periodDuration);
-        const previousEndDate = startDate;
+        // نهاية حصرية (−1ms) — مستند الثانية الفاصلة كان يُحتسب في الفترتين معًا
+        const previousEndDate = new Date(startDate.getTime() - 1);
         // Both eligible-order scans resolve together (each scoped to its own period).
         const [reportOrderIds, previousOrderIds] = await Promise.all([
             getReportEligibleOrderIds(req.user.organization, { startDate, endDate }),
@@ -361,7 +365,7 @@ export const getInventoryReport = async (req, res) => {
 export const getFinancialReport = async (req, res) => {
     try {
         const filter = req.query;
-        const { startDate, endDate } = getDateRange(filter);
+        const { startDate, endDate } = getDateRange(filter, await reqTz(req));
         
         // Get organization ID correctly
         const organizationId = getOrganizationId(req.user);
@@ -426,18 +430,13 @@ export const getFinancialReport = async (req, res) => {
         const netProfit = totalPaid - totalCostsAmount;
         const profitMargin = totalPaid > 0 ? (netProfit / totalPaid) * 100 : 0;
 
-        // Previous period comparison - clone dates to avoid mutating the filter
-        const previousPeriod = getDateRange(filter);
-        previousPeriod.startDate = new Date(
-            previousPeriod.startDate.getFullYear(),
-            previousPeriod.startDate.getMonth() - 1,
-            previousPeriod.startDate.getDate()
-        );
-        previousPeriod.endDate = new Date(
-            previousPeriod.endDate.getFullYear(),
-            previousPeriod.endDate.getMonth() - 1,
-            previousPeriod.endDate.getDate()
-        );
+        // Previous period comparison — نفس مدة النطاق (موحد مع المبيعات/الجلسات)
+        // ونهاية حصرية (−1ms) حتى لا يُحتسب مستند الثانية الفاصلة مرتين
+        const periodDuration = endDate.getTime() - startDate.getTime();
+        const previousPeriod = {
+            startDate: new Date(startDate.getTime() - periodDuration),
+            endDate: new Date(startDate.getTime() - 1),
+        };
 
         const previousBillRevenuePromise = Bill.aggregate([
             {
@@ -537,7 +536,7 @@ export const getFinancialReport = async (req, res) => {
 // @access  Private
 export const getPaymentsByMethod = async (req, res) => {
     try {
-        const { startDate, endDate } = getDateRange(req.query);
+        const { startDate, endDate } = getDateRange(req.query, await reqTz(req));
         const organizationId = getOrganizationId(req.user);
         const data = await getPaymentsByMethodData(organizationId, startDate, endDate);
         res.json({
@@ -559,12 +558,13 @@ export const getPaymentsByMethod = async (req, res) => {
 export const getSessionsReport = async (req, res) => {
     try {
         const { ...filter } = req.query;
-        const { startDate, endDate } = getDateRange(filter);
+        const { startDate, endDate } = getDateRange(filter, await reqTz(req));
         
         // Calculate previous period for comparison
         const periodDuration = endDate - startDate;
         const previousStartDate = new Date(startDate.getTime() - periodDuration);
-        const previousEndDate = startDate;
+        // نهاية حصرية (−1ms) — مستند الثانية الفاصلة كان يُحتسب في الفترتين معًا
+        const previousEndDate = new Date(startDate.getTime() - 1);
 
         // Separate PlayStation and Computer sessions — all four scans in parallel
         // (were 4 sequential full-collection scans).
@@ -1172,7 +1172,7 @@ export const getRecentActivity = async (req, res) => {
 export const exportReportToExcel = async (req, res) => {
     try {
         const { reportType, ...filter } = req.query;
-        const { startDate, endDate } = getDateRange(filter);
+        const { startDate, endDate } = getDateRange(filter, await reqTz(req));
 
         let reportData;
 
@@ -1299,7 +1299,7 @@ export const exportReportToExcel = async (req, res) => {
 export const exportReportToPDF = async (req, res) => {
     try {
         const { reportType, ...filter } = req.query;
-        const { startDate, endDate } = getDateRange(filter);
+        const { startDate, endDate } = getDateRange(filter, await reqTz(req));
 
         let reportData;
 
@@ -1565,10 +1565,12 @@ const getFinancialReportData = async (organization, startDate, endDate) => {
         })
     );
 
-    // Monthly comparison (re-adding this logic)
-    const previousPeriod = getDateRange(
-        getPreviousPeriodString(startDate, endDate)
-    ); // Helper to get previous period dates
+    // Monthly comparison (re-adding this logic) — نفس مدة النطاق ونهاية حصرية
+    const prevDuration = endDate.getTime() - startDate.getTime();
+    const previousPeriod = {
+        startDate: new Date(startDate.getTime() - prevDuration),
+        endDate: new Date(startDate.getTime() - 1),
+    };
     const previousRevenueData = await Bill.aggregate([
         {
             $match: {
@@ -2299,8 +2301,11 @@ const getPeakHoursData = async (organization, startDate, endDate, eligibleOrderI
             status: 'completed',
             totalCost: { $gt: 0 },
             organization: organizationId
-        }).select('finalCost createdAt').lean();
+        }).select('finalCost createdAt endTime').lean();
 
+        // ساعات الحائط بتوقيت المنشأة — الجلسة تُنسب لساعة نهايتها (نفس حقل الفلترة)
+        const { wallHourInTz, orgTzById } = await import('../utils/tzDay.js');
+        const peakTz = await orgTzById(organizationId).catch(() => 'Africa/Cairo');
 
         // Initialize hourly data (24 hours)
         const hourlyData = Array.from({ length: 24 }, (_, i) => ({
@@ -2312,14 +2317,14 @@ const getPeakHoursData = async (organization, startDate, endDate, eligibleOrderI
 
         // Process orders
         orders.forEach(order => {
-            const hour = new Date(order.createdAt).getHours();
+            const hour = wallHourInTz(order.createdAt, peakTz);
             hourlyData[hour].sales++;
             hourlyData[hour].revenue += Number(order.finalAmount) || 0;
         });
 
         // Process sessions
         sessions.forEach(session => {
-            const hour = new Date(session.createdAt).getHours();
+            const hour = wallHourInTz(session.endTime || session.createdAt, peakTz);
             hourlyData[hour].sessions++;
             hourlyData[hour].revenue += Number(session.finalCost) || 0;
         });

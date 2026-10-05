@@ -1,4 +1,39 @@
 import moment from 'moment';
+// ملاحظة: دوال المنطقة (tzWallParts/tzDayBounds/...) معرفة محليًا أدناه —
+ // نسخة مطابقة لـ utils/tzDay.js (أُضيفت لتفادي دورة استيراد مع الموديلات).
+
+// ── حدود بتوقيت IANA عبر Intl (DST-safe، بلا مكتبات — نسخة متزامنة) ──
+const tzOffMs = (date, tz) => {
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  const p = Object.fromEntries(fmt.formatToParts(date).map((x) => [x.type, x.value]));
+  return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - date.getTime();
+};
+const tzWallStart = (y, m, d, tz) => {
+  let guess = Date.UTC(y, m - 1, d, 0, 0, 0, 0);
+  for (let i = 0; i < 3; i++) guess = Date.UTC(y, m - 1, d, 0, 0, 0, 0) - tzOffMs(new Date(guess), tz);
+  return new Date(guess);
+};
+const tzWallParts = (date, tz) => {
+  const fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const p = Object.fromEntries(fmt.formatToParts(date).map((x) => [x.type, x.value]));
+  return { y: +p.year, m: +p.month, d: +p.day };
+};
+const tzDayBounds = (y, m, d, tz) => {
+  const start = tzWallStart(y, m, d, tz);
+  const nd = new Date(Date.UTC(y, m - 1, d) + 86400000);
+  const next = tzWallStart(nd.getUTCFullYear(), nd.getUTCMonth() + 1, nd.getUTCDate(), tz);
+  return { start, end: new Date(next.getTime() - 1) };
+};
+const tzMonthBounds = (y, m, tz) => {
+  const start = tzWallStart(y, m, 1, tz);
+  const ny = m === 12 ? y + 1 : y; const nm = m === 12 ? 1 : m + 1;
+  const next = tzWallStart(ny, nm, 1, tz);
+  return { start, end: new Date(next.getTime() - 1) };
+};
 
 // Format currency
 export const formatCurrency = (amount, currency = 'EGP') => {
@@ -11,7 +46,9 @@ export const formatCurrency = (amount, currency = 'EGP') => {
 };
 
 // Calculate date range
-export const getDateRange = (filter) => {
+// tz الاختياري (IANA): الحدود اليومية/الشهرية/السنوية بتوقيت المنشأة DST-safe.
+// بدونه — السلوك القديم بتوقيت السيرفر (للتوافق).
+export const getDateRange = (filter, tz = null) => {
   const now = moment();
   let startDate, endDate;
 
@@ -19,7 +56,7 @@ export const getDateRange = (filter) => {
   if (filter && filter.startDate && filter.endDate) {
     startDate = moment(filter.startDate);
     endDate = moment(filter.endDate);
-    
+
     // Validate dates
     if (startDate.isValid() && endDate.isValid()) {
       return {
@@ -30,8 +67,26 @@ export const getDateRange = (filter) => {
   }
 
   // Handle old string-based period for backward compatibility
+  // مع tz: اليوم/أمس/السنة الحالية بتوقيت المنشأة — الباقي (أسبوع/ربع) بتوقيت السيرفر
   if (typeof filter === 'string') {
-    switch (filter) {
+    if (tz === true) tz = 'Africa/Cairo';
+    if (typeof tz === 'string' && (filter === 'today' || filter === 'yesterday' || filter === 'year' || filter === undefined)) {
+      const wallNow = tzWallParts(new Date(), tz);
+      const dayB = (y, m, d) => tzDayBounds(y, m, d, tz);
+      if (filter === 'yesterday') {
+        const t = new Date(Date.UTC(wallNow.y, wallNow.m - 1, wallNow.d, 12) - 86400000);
+        const b = dayB(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+        startDate = moment(b.start); endDate = moment(b.end);
+      } else if (filter === 'year') {
+        const s = tzWallStart(wallNow.y, 1, 1, tz);
+        const e = tzWallStart(wallNow.y + 1, 1, 1, tz);
+        startDate = moment(s); endDate = moment(new Date(e.getTime() - 1));
+      } else {
+        // today + default + unknown
+        const b = dayB(wallNow.y, wallNow.m, wallNow.d);
+        startDate = moment(b.start); endDate = moment(b.end);
+      }
+    } else switch (filter) {
       case 'today':
         startDate = now.clone().startOf('day');
         endDate = now.clone().endOf('day');
@@ -41,6 +96,20 @@ export const getDateRange = (filter) => {
         endDate = now.clone().subtract(1, 'day').endOf('day');
         break;
       case 'week':
+        if (typeof tz === 'string') {
+          // أسبوع التطبيق يبدأ السبت — بتوقيت المنشأة
+          const zone = tz === true ? 'Africa/Cairo' : tz;
+          const w = tzWallParts(new Date(), zone);
+          const p2 = (n) => String(n).padStart(2, '0');
+          const dow = new Date(Date.UTC(w.y, w.m - 1, w.d, 12)).getUTCDay(); // 0=Sun..6=Sat
+          const back = (dow + 1) % 7;
+          const wsT = new Date(Date.UTC(w.y, w.m - 1, w.d, 12) - back * 86400000);
+          const weT = new Date(Date.UTC(w.y, w.m - 1, w.d, 12) + (6 - back) * 86400000);
+          const bs = tzDayBounds(wsT.getUTCFullYear(), wsT.getUTCMonth() + 1, wsT.getUTCDate(), zone);
+          const be = tzDayBounds(weT.getUTCFullYear(), weT.getUTCMonth() + 1, weT.getUTCDate(), zone);
+          startDate = moment(bs.start); endDate = moment(be.end);
+          break;
+        }
         startDate = now.clone().startOf('week');
         endDate = now.clone().endOf('week');
         break;
@@ -49,6 +118,16 @@ export const getDateRange = (filter) => {
         endDate = now.clone().endOf('month');
         break;
       case 'quarter':
+        if (typeof tz === 'string') {
+          const zone = tz === true ? 'Africa/Cairo' : tz;
+          const w = tzWallParts(new Date(), zone);
+          const q = Math.floor((w.m - 1) / 3); // 0..3
+          const sm = q * 3 + 1, em = sm + 2; // نفس السنة دائمًا
+          const bs = tzMonthBounds(w.y, sm, zone);
+          const be = tzMonthBounds(w.y, em, zone);
+          startDate = moment(bs.start); endDate = moment(be.end);
+          break;
+        }
         startDate = now.clone().startOf('quarter');
         endDate = now.clone().endOf('quarter');
         break;
@@ -61,15 +140,24 @@ export const getDateRange = (filter) => {
         endDate = now.clone().endOf('day');
     }
   } else if (typeof filter === 'object' && filter !== null) {
-    const { type, day, month, year, period } = filter;
+    const { type, day, month, year, period, tz: filterTz } = filter;
+    const otz = tz || filterTz || null;
 
     if (period) {
-      return getDateRange(period); // Recursive call for simple period
+      return getDateRange(period, otz); // Recursive call for simple period
     }
 
     switch (type) {
       case 'daily':
         if (day) {
+          if (otz) {
+            const dm = String(day).match(/^(\d{4})-(\d{2})-(\d{2})/);
+            if (dm) {
+              const b = tzDayBounds(+dm[1], +dm[2], +dm[3], otz);
+              startDate = moment(b.start); endDate = moment(b.end);
+              break;
+            }
+          }
           const date = moment(day, 'YYYY-MM-DD');
           startDate = date.clone().startOf('day');
           endDate = date.clone().endOf('day');
@@ -77,6 +165,14 @@ export const getDateRange = (filter) => {
         break;
       case 'monthly':
         if (month) {
+          if (otz) {
+            const mm = String(month).match(/^(\d{4})-(\d{2})/);
+            if (mm) {
+              const b = tzMonthBounds(+mm[1], +mm[2], otz);
+              startDate = moment(b.start); endDate = moment(b.end);
+              break;
+            }
+          }
           const date = moment(month, 'YYYY-MM');
           startDate = date.clone().startOf('month');
           endDate = date.clone().endOf('month');
@@ -84,6 +180,15 @@ export const getDateRange = (filter) => {
         break;
       case 'yearly':
         if (year) {
+          if (otz) {
+            const yy = Number(String(year).slice(0, 4));
+            if (yy > 0) {
+              const s = tzWallStart(yy, 1, 1, otz);
+              const e = tzWallStart(yy + 1, 1, 1, otz);
+              startDate = moment(s); endDate = moment(new Date(e.getTime() - 1));
+              break;
+            }
+          }
           const date = moment(year, 'YYYY');
           startDate = date.clone().startOf('year');
           endDate = date.clone().endOf('year');
@@ -91,16 +196,28 @@ export const getDateRange = (filter) => {
         break;
       default:
         // Default to today if type is unknown or not provided
-        startDate = now.clone().startOf('day');
-        endDate = now.clone().endOf('day');
+        if (otz) {
+          const w = tzWallParts(new Date(), otz);
+          const b = tzDayBounds(w.y, w.m, w.d, otz);
+          startDate = moment(b.start); endDate = moment(b.end);
+        } else {
+          startDate = now.clone().startOf('day');
+          endDate = now.clone().endOf('day');
+        }
         break;
     }
   }
 
   // Fallback to today if no valid filter was applied
   if (!startDate || !endDate) {
-    startDate = now.clone().startOf('day');
-    endDate = now.clone().endOf('day');
+    if (typeof tz === 'string') {
+      const w = tzWallParts(new Date(), tz === true ? 'Africa/Cairo' : tz);
+      const b = tzDayBounds(w.y, w.m, w.d, tz === true ? 'Africa/Cairo' : tz);
+      startDate = moment(b.start); endDate = moment(b.end);
+    } else {
+      startDate = now.clone().startOf('day');
+      endDate = now.clone().endOf('day');
+    }
   }
 
   return {

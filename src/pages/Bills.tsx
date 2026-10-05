@@ -3,24 +3,32 @@ import { useTranslation } from 'react-i18next';
 import { ConfigProvider, DatePicker } from 'antd';
 import LocalizedTimePicker from '../components/common/LocalizedTimePicker';
 import dayjs, { Dayjs } from 'dayjs';
+import { workdayRange } from '../utils/workday';
 import 'dayjs/locale/ar';
 import 'dayjs/locale/en';
 import 'dayjs/locale/fr';
 import arEG from 'antd/locale/ar_EG';
 import enUS from 'antd/locale/en_US';
 import frFR from 'antd/locale/fr_FR';
-import { Receipt, Search, RefreshCw, Printer, Edit, Trash2, X, ChevronRight, ChevronLeft, CalendarDays, CheckCircle2, XCircle, DollarSign, ArrowLeftRight, MessageCircle, ChefHat, ListChecks, Download } from 'lucide-react';
-import { canDeleteBill, canEditOrder, canPayFullBill, canPartialPayment, canEditPartialPayment, canExportReports, canViewBills, canEditBill, canEditDateFilters, getMaxDateRangeDays, isDateRangeAllowed, canMoveBillTableToTable, canMoveBillTakeawayToTable, canMoveBillDeliveryToTable } from '../utils/permissionHelper';
+import { Receipt, Search, RefreshCw, Printer, Edit, Trash2, X, ChevronRight, ChevronLeft, CalendarDays, CheckCircle2, XCircle, DollarSign, ArrowLeftRight, MessageCircle, ChefHat, ListChecks, Download, Settings } from 'lucide-react';
+import { canDeleteBill, canEditOrder, canPayFullBill, canPartialPayment, canEditPartialPayment,
+canExportReports, canViewBills, canEditBill, canEditDateFilters, getMaxDateRangeDays, isDateRangeAllowed,
+canMoveBillTableToTable, canMoveBillTakeawayToTable, canMoveBillDeliveryToTable, canEditSessionTime } from '../utils/permissionHelper';
 import { io, Socket } from 'socket.io-client';
 import { API_BASE_URL } from '../utils/apiBase';
 import ChangeTableModal from '../components/tables/ChangeTableModal';
 import ItemPartialPayModal from '../components/tables/ItemPartialPayModal';
+import PaymentManagementModal from '../components/tables/PaymentManagementModal';
+import SessionPayModal from '../components/tables/SessionPayModal';
+import EditSessionTimeModal from '../components/tables/EditSessionTimeModal';
+import EditSessionPaymentModal from '../components/tables/EditSessionPaymentModal';
+import { getLiveSessionCost } from '../utils/sessionCost';
 import OrderPrintSectionsModal from '../components/tables/OrderPrintSectionsModal';
 import { startBillPrep, confirmBillPrep } from '../utils/orderSectionPrint';
 import { useApp } from '../context/AppContext';
 import api from '../services/api';
 import { formatCurrency as formatCurrencyUtil, replaceAMPM } from '../utils/formatters';
-import { paymentMethodLabel, paymentMethodIcon } from '../utils/paymentMethod';
+import { paymentMethodLabel, paymentMethodIcon, PAYMENT_METHODS, type PaymentMethod } from '../utils/paymentMethod';
 import { DrawerSelect } from '../components/ui/DrawerSelect';
 import { defaultDrawerForFulfillment, drawerLabel, drawerIcon, type CashDrawer } from '../utils/paymentDrawer';
 import BillItemsEditModal from '../components/tables/BillItemsEditModal';
@@ -54,13 +62,9 @@ const Bills = () => {
     return formatCurrencyUtil(Number(n) || 0, i18n.language, cur);
   }, [i18n.language]);
 
-  // ── Date + time range (same pattern as ConsumptionReport, workday 7AM) ──
+  // ── Date + time range (same pattern as ConsumptionReport, workday 7AM org TZ) ──
   const [dateRange, setDateRange] = useState<[Dayjs, Dayjs]>(() => {
-    const now = dayjs();
-    const start = now.hour() < 7
-      ? now.subtract(1, 'day').hour(7).minute(0).second(0).millisecond(0)
-      : now.hour(7).minute(0).second(0).millisecond(0);
-    const end = start.add(1, 'day').subtract(1, 'millisecond');
+    const [start, end] = workdayRange();
     return [start, end];
   });
   const [timeRange, setTimeRange] = useState<[Dayjs, Dayjs]>([
@@ -83,6 +87,7 @@ const Bills = () => {
 
   const [selected, setSelected] = useState<any | null>(null);
   const [showDetail, setShowDetail] = useState(false);
+  const [detailTab, setDetailTab] = useState<'items' | 'sessions'>('items');
   const [billToEdit, setBillToEdit] = useState<any | null>(null);
   const [printing, setPrinting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
@@ -91,6 +96,203 @@ const Bills = () => {
   const [payMethod, setPayMethod] = useState<'cash' | 'card' | 'transfer' | 'e_wallet'>('cash');
   const [payDrawer, setPayDrawer] = useState<CashDrawer>('safe');
   const [payTarget, setPayTarget] = useState<{ bill: any; method: 'cash' | 'card' | 'transfer' | 'e_wallet'; drawer: CashDrawer } | null>(null);
+  // ── نافذة إدارة الدفع (تفتح حتى للمدفوعة بالكامل) ──
+  const [manageBill, setManageBill] = useState<any | null>(null);
+  const [mPayAmount, setMPayAmount] = useState('');
+  const [mPayRef, setMPayRef] = useState('');
+  const [mProcessing, setMProcessing] = useState(false);
+  const openManage = async (b: any) => {
+    // جلب كامل: القائمة مخففة بلا sessionPayments — وقسم الجلسات يحتاجها مثل الطاولات
+    const id = b?._id || b?.id;
+    setMPayAmount(String(Number(b?.remaining) || ''));
+    setMPayRef('');
+    try {
+      const r: any = await (api as any).getBill(id);
+      setManageBill(r?.success && r.data ? r.data : b);
+    } catch {
+      setManageBill(b);
+    }
+  };
+  // ── نافذة دفع الجلسات (مشتركة حرفيًا مع الطاولات) ──
+  const [sessPayBill, setSessPayBill] = useState<any | null>(null);
+  const [sessPayPrefs, setSessPayPrefs] = useState<Record<string, { method: PaymentMethod; drawer: CashDrawer }>>({});
+  const [selectedSess, setSelectedSess] = useState<any | null>(null);
+  const [sessPayAmount, setSessPayAmount] = useState('');
+  const [sessPaying, setSessPaying] = useState(false);
+  const openSessPay = async (b: any) => {
+    const id = b?._id || b?.id;
+    if (!id) return;
+    try {
+      const r: any = await (api as any).getBill(id);
+      setSessPayBill(r?.success && r.data ? r.data : b);
+    } catch {
+      setSessPayBill(b);
+    }
+    setSessPayPrefs({});
+    setSelectedSess(null);
+    setSessPayAmount('');
+  };
+  const refreshSessBill = async (bid: string) => {
+    try {
+      const r: any = await (api as any).getBill(bid);
+      if (r?.success && r.data) {
+        const nid = String(r.data._id || r.data.id);
+        setBills((prev: any[]) => prev.map((x: any) => String(x._id || x.id) === nid ? r.data : x));
+        if (selected && String((selected as any)._id || (selected as any).id) === nid) setSelected(r.data);
+        if (sessPayBill && String((sessPayBill as any)._id || (sessPayBill as any).id) === nid) setSessPayBill(r.data);
+        if (manageBill && String((manageBill as any)._id || (manageBill as any).id) === nid) setManageBill(r.data);
+        refreshTotals();
+      }
+    } catch {}
+  };
+  const paySessShared = async (s: any) => {
+    if (!sessPayBill || sessPaying) return;
+    const sid = String(s._id || s.id);
+    const amount = Number(sessPayAmount) || 0;
+    if (!(amount > 0)) return;
+    const pref = sessPayPrefs[sid] || { method: 'cash', drawer: defaultDrawerForFulfillment(sessPayBill.fulfillmentType) };
+    const bid = sessPayBill._id || sessPayBill.id;
+    setSessPaying(true);
+    try {
+      const res: any = await (api as any).paySessionPartial(bid, { sessionId: sid, amount, paymentMethod: pref.method, drawer: pref.drawer });
+      if (res?.success) {
+        await refreshSessBill(String(bid));
+        setSessPayAmount('');
+        showNotification(t('bills.sessionPaidOk', 'تم دفع الجلسة بنجاح'), 'success');
+      } else {
+        showNotification(res?.message || t('bills.payError', 'فشل تحصيل الفاتورة'), 'error');
+      }
+    } catch (e: any) {
+      showNotification(e?.message || t('bills.payError', 'فشل تحصيل الفاتورة'), 'error');
+    } finally {
+      setSessPaying(false);
+    }
+  };
+  // ── تعديل وقت الجلسة (نفس الطاولات) ──
+  const [sessTimeEdit, setSessTimeEdit] = useState<any | null>(null);
+  const [sessTimeStart, setSessTimeStart] = useState('');
+  const [sessTimeEnd, setSessTimeEnd] = useState('');
+  const [sessTimeSaving, setSessTimeSaving] = useState(false);
+  const openSessTimeEdit = (s: any) => {
+    if (!canEditSessionTime(user)) { showNotification(t('common.permissionDenied'), 'error'); return; }
+    setSessTimeEdit(s);
+    const fmtDt = (d: any) => {
+      const dt = new Date(d);
+      const p = (n: number) => String(n).padStart(2, '0');
+      return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}T${p(dt.getHours())}:${p(dt.getMinutes())}`;
+    };
+    setSessTimeStart(fmtDt(new Date(s.startTime)));
+    setSessTimeEnd(fmtDt(s.endTime ? new Date(s.endTime) : new Date()));
+  };
+  const saveSessTime = async () => {
+    if (!sessTimeEdit || !sessPayBill) return;
+    const start = new Date(sessTimeStart);
+    const end = new Date(sessTimeEnd);
+    if (!(end > start)) { showNotification(t('gaming.notifications.endTimeBeforeStart'), 'error'); return; }
+    setSessTimeSaving(true);
+    try {
+      const sid = String(sessTimeEdit._id || sessTimeEdit.id);
+      const res: any = await (api as any).updateSessionTimes(sid, { startTime: start.toISOString(), endTime: end.toISOString() });
+      if (res?.success) {
+        showNotification(t('billing.notifications.sessionTimeUpdated'), 'success');
+        setSessTimeEdit(null);
+        await refreshSessBill(String(sessPayBill._id || sessPayBill.id));
+      } else {
+        showNotification(res?.message || t('billing.notifications.sessionTimeUpdateFailed'), 'error');
+      }
+    } catch (e: any) {
+      showNotification(e?.message || t('billing.notifications.sessionTimeUpdateFailed'), 'error');
+    } finally {
+      setSessTimeSaving(false);
+    }
+  };
+  // ── تعديل دفعة جلسة مسجلة (نفس الطاولات) ──
+  const [sessPayToEdit, setSessPayToEdit] = useState<{ session: any; payment: any; paymentIndex: number } | null>(null);
+  const [sessEditAmount, setSessEditAmount] = useState('');
+  const [sessEditMethod, setSessEditMethod] = useState<PaymentMethod>('cash');
+  const [sessEditDrawer, setSessEditDrawer] = useState<CashDrawer>('safe');
+  const openSessPayEdit = (s: any, payment: any, idx: number) => {
+    if (!canEditPartialPayment(user)) { showNotification(t('common.permissionDenied'), 'error'); return; }
+    setSessPayToEdit({ session: s, payment, paymentIndex: idx });
+    setSessEditAmount(String(payment?.amount ?? ''));
+    setSessEditMethod((payment?.method || 'cash') as PaymentMethod);
+    setSessEditDrawer(((payment as any)?.drawer || 'safe') as CashDrawer);
+  };
+  const saveSessPayEdit = async () => {
+    if (!sessPayToEdit || !sessPayBill) return;
+    if (!canEditPartialPayment(user)) { showNotification(t('common.permissionDenied'), 'error'); return; }
+    const newAmount = parseFloat(sessEditAmount);
+    if (isNaN(newAmount) || newAmount <= 0) { showNotification(t('billing.editPayment.invalidAmount'), 'error'); return; }
+    setSessPaying(true);
+    try {
+      const bid = sessPayBill._id || sessPayBill.id;
+      const sid = String(sessPayToEdit.session._id || sessPayToEdit.session.id);
+      const res: any = await (api as any).updateSessionPayment(bid, sid, sessPayToEdit.paymentIndex, { amount: newAmount, method: sessEditMethod, drawer: sessEditDrawer });
+      if (res?.success) {
+        showNotification(t('billing.editPayment.success'), 'success');
+        setSessPayToEdit(null);
+        await refreshSessBill(String(bid));
+      } else {
+        showNotification(res?.message || t('billing.editPayment.error'), 'error');
+      }
+    } catch (e: any) {
+      showNotification(e?.message || t('billing.editPayment.error'), 'error');
+    } finally {
+      setSessPaying(false);
+    }
+  };
+  const refreshManagedBill = (updated: any) => {
+    if (!updated) return;
+    const nid = String(updated?._id || updated?.id || '');
+    setBills((prev: any[]) => prev.map((x: any) => String(x._id || x.id) === nid ? updated : x));
+    if (selected && String((selected as any)._id || (selected as any).id) === nid) setSelected(updated);
+    setManageBill(updated);
+    setMPayAmount(String(Number(updated?.remaining) || ''));
+    refreshTotals();
+  };
+  const handleManageSubmit = async () => {
+    const b = manageBill;
+    if (!b) return;
+    const amount = Number(mPayAmount) || 0;
+    if (amount <= 0 || mProcessing) return;
+    setMProcessing(true);
+    try {
+      const res: any = await (api as any).addPayment(b._id || b.id, { amount, method: payMethod, drawer: payDrawer, reference: mPayRef || undefined });
+      if (res?.success && res.data) {
+        refreshManagedBill(res.data);
+        showNotification(t('bills.paidOk', 'تم تحصيل الفاتورة بالكامل'), 'success');
+      } else {
+        showNotification(res?.message || t('bills.payError', 'فشل تحصيل الفاتورة'), 'error');
+      }
+    } catch (e: any) {
+      showNotification(e?.message || t('bills.payError', 'فشل تحصيل الفاتورة'), 'error');
+    } finally {
+      setMProcessing(false);
+    }
+  };
+  const handleManageSplit = async (amount2: string, method2: PaymentMethod) => {
+    const b = manageBill;
+    if (!b || mProcessing) return;
+    const a1 = Number(mPayAmount) || 0;
+    const a2 = Number(amount2) || 0;
+    if (!(a1 > 0) || !(a2 > 0)) return;
+    if (payMethod === method2) { showNotification(t('billing.splitPayDifferentMethods'), 'error'); return; }
+    const id = b._id || b.id;
+    setMProcessing(true);
+    try {
+      const r1: any = await (api as any).addPayment(id, { amount: a1, method: payMethod, drawer: payDrawer });
+      const r2: any = await (api as any).addPayment(id, { amount: a2, method: method2, drawer: payDrawer });
+      const nb = r2?.success ? r2.data : r1?.data;
+      if (nb) {
+        refreshManagedBill(nb);
+        showNotification(t('bills.paidOk', 'تم تحصيل الفاتورة بالكامل'), 'success');
+      }
+    } catch (e: any) {
+      showNotification(e?.message || t('bills.payError', 'فشل تحصيل الفاتورة'), 'error');
+    } finally {
+      setMProcessing(false);
+    }
+  };
 
   const isUnpaid = (b: any) => b && (Number(b.remaining) || 0) > 0 && b.status !== 'paid' && b.status !== 'cancelled';
 
@@ -260,11 +462,11 @@ const Bills = () => {
   const handleDateChange = (newDates: [Dayjs | null, Dayjs | null] | null, type: 'start' | 'end') => {
     if (!newDates || !canEditDates) return;
     if (type === 'start' && newDates[0]) {
-      const s = newDates[0].set('hour', timeRange[0].hour()).set('minute', timeRange[0].minute()).set('second', 0);
+      const s = newDates[0].set('hour', timeRange[0].hour()).set('minute', timeRange[0].minute()).set('second', 0).set('millisecond', 0);
       if (!guardRange(s, dateRange[1])) return;
       setDateRange([s, dateRange[1]]); setPage(1);
     } else if (type === 'end' && newDates[1]) {
-      const e = newDates[1].set('hour', timeRange[1].hour()).set('minute', timeRange[1].minute()).set('second', 59);
+      const e = newDates[1].set('hour', timeRange[1].hour()).set('minute', timeRange[1].minute()).set('second', 59).set('millisecond', 999);
       if (!guardRange(dateRange[0], e)) return;
       setDateRange([dateRange[0], e]); setPage(1);
     }
@@ -273,12 +475,12 @@ const Bills = () => {
   const handleTimeChange = (time: Dayjs | null, type: 'start' | 'end') => {
     if (!time || !canEditDates) return;
     if (type === 'start') {
-      const s = dateRange[0].set('hour', time.hour()).set('minute', time.minute());
+      const s = dateRange[0].set('hour', time.hour()).set('minute', time.minute()).set('second', 0).set('millisecond', 0);
       if (!guardRange(s, dateRange[1])) return;
       setTimeRange([time, timeRange[1]]);
       setDateRange([s, dateRange[1]]); setPage(1);
     } else {
-      const e = dateRange[1].set('hour', time.hour()).set('minute', time.minute());
+      const e = dateRange[1].set('hour', time.hour()).set('minute', time.minute()).set('second', 59).set('millisecond', 999);
       if (!guardRange(dateRange[0], e)) return;
       setTimeRange([timeRange[0], time]);
       setDateRange([dateRange[0], e]); setPage(1);
@@ -291,9 +493,12 @@ const Bills = () => {
       mode: 'list',
       page: pg,
       limit: lim,
-      startDate: dateRange[0]?.toISOString(),
-      endDate: dateRange[1]?.toISOString(),
     };
+    // التاريخ يُرسل فقط مع (الكل/مدفوعة)؛ باقي الحالات تجلب الكل بلا تاريخ
+    if (statusFilter === 'all' || statusFilter === 'paid') {
+      params.startDate = dateRange[0]?.toISOString();
+      params.endDate = dateRange[1]?.toISOString();
+    }
     if (typeFilter !== 'all') params.fulfillmentType = typeFilter;
     if (statusFilter === 'draft') params.status = 'draft,partial,overdue';
     else if (statusFilter !== 'all') params.status = statusFilter;
@@ -457,7 +662,19 @@ const Bills = () => {
   };
   const itemsCount = (b: any) => (b?.orders || []).reduce((s: number, o: any) => s + (Array.isArray(o?.items) ? o.items.reduce((q: number, it: any) => q + (Number(it?.quantity) || 0), 0) : 0), 0);
 
-  const openDetail = (b: any) => { setSelected(b); setShowDetail(true); };
+  const openDetail = (b: any) => {
+    setSelected(b); setDetailTab('items'); setShowDetail(true);
+    // جلب كامل وقائي: القائمة مخففة بلا sessionPayments فتظهر أرصدة الجلسات صفرًا
+    const bid = String((b as any)?._id || (b as any)?.id || '');
+    if (!bid) return;
+    (api as any).getBill(bid).then((r: any) => {
+      if (r?.success && r.data) {
+        const nid = String(r.data._id || r.data.id);
+        setBills((prev: any[]) => prev.map((x: any) => String(x._id || x.id) === nid ? r.data : x));
+        setSelected((cur: any) => cur && String(cur._id || cur.id) === nid ? r.data : cur);
+      }
+    }).catch(() => {});
+  };
 
   const handlePrint = async (b: any) => {
     if (!b || printing) return;
@@ -525,11 +742,8 @@ const Bills = () => {
   };
 
   const resetFilters = () => {
-    const now = dayjs();
-    const start = now.hour() < 7
-      ? now.subtract(1, 'day').hour(7).minute(0).second(0).millisecond(0)
-      : now.hour(7).minute(0).second(0).millisecond(0);
-    setDateRange([start, start.add(1, 'day').subtract(1, 'second')]);
+    const [start, end] = workdayRange();
+    setDateRange([start, end]);
     setTimeRange([dayjs().set('hour', 7).set('minute', 0), dayjs().set('hour', 7).set('minute', 0)]);
     setTypeFilter('all'); setStatusFilter('all'); setSearch(''); setDebouncedSearch(''); setPage(1);
   };
@@ -656,6 +870,7 @@ const Bills = () => {
         </div>
 
         <ConfigProvider locale={getAntdLocale(i18n.language)} direction={i18n.language === 'ar' ? 'rtl' : 'ltr'}>
+          {(statusFilter === 'all' || statusFilter === 'paid') && (
           <div className="grid gap-2 sm:grid-cols-2">
             <div className="flex items-center gap-2 bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2">
               <CalendarDays className="h-4 w-4 text-violet-500 flex-shrink-0" />
@@ -678,6 +893,7 @@ const Bills = () => {
               </div>
             </div>
           </div>
+          )}
         </ConfigProvider>
       </div>
 
@@ -853,7 +1069,7 @@ const Bills = () => {
       {/* Detail modal */}
       {showDetail && selected && (
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4" onClick={() => setShowDetail(false)}>
-          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto border border-gray-100 dark:border-gray-700" onClick={e => e.stopPropagation()}>
+          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto border border-gray-100 dark:border-gray-700" onClick={e => e.stopPropagation()}>
             <div className="bg-gradient-to-r from-violet-600 to-purple-600 px-4 py-3 flex items-center justify-between sticky top-0 z-10">
               <div className="text-white">
                 <div className="font-mono font-extrabold text-base leading-tight break-all" dir="ltr">{dispBillNo(selected.billNumber) || String(selected._id || '')}</div>
@@ -902,9 +1118,17 @@ const Bills = () => {
               </div>
 
               <div className="rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
-                <div className="px-3 py-2 bg-gray-50 dark:bg-gray-700/60 text-xs font-bold text-gray-500 dark:text-gray-300">
-                  {t('bills.items', 'الأصناف')} ({itemsCount(selected)})
+                <div className="flex px-3 py-2 bg-gray-50 dark:bg-gray-700/60 text-xs font-bold text-gray-500 dark:text-gray-300 gap-1">
+                  <button onClick={() => setDetailTab('items')} className={`px-3 py-1.5 rounded-lg transition-colors ${detailTab === 'items' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'}`}>
+                    {t('bills.items', 'الأصناف')} ({itemsCount(selected)})
+                  </button>
+                  {((selected as any)?.sessions || []).length > 0 && (
+                    <button onClick={() => setDetailTab('sessions')} className={`px-3 py-1.5 rounded-lg transition-colors ${detailTab === 'sessions' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'}`}>
+                      🎮 {t('payment.sessions', 'الجلسات')} ({((selected as any)?.sessions || []).length})
+                    </button>
+                  )}
                 </div>
+                {detailTab === 'items' ? (
                 <div className="max-h-64 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-700">
                   {(() => {
                     const map = new Map<string, any>();
@@ -930,6 +1154,45 @@ const Bills = () => {
                     ));
                   })()}
                 </div>
+                ) : (
+                <div className="max-h-64 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-700">
+                  {((selected as any)?.sessions || []).map((s: any) => {
+                    const sid = String(s._id || s.id);
+                    const sp = ((selected as any)?.sessionPayments || []).find((p: any) => String(p.sessionId?._id || p.sessionId?.id || p.sessionId) === sid);
+                    // نفس صيغة نافذة دفع الجلسات حرفيًا (تشمل دفعات السجل)
+                    const cost = Number(sp?.sessionCost) || getLiveSessionCost(s);
+                    const recordedPaid = Array.isArray((sp as any)?.payments)
+                      ? (sp as any).payments.reduce((sum: number, payment: any) => sum + (Number(payment?.amount) || 0), 0)
+                      : 0;
+                    const paid = Math.min(cost, Math.max(Number(sp?.paidAmount) || 0, recordedPaid));
+                    const rem = Math.max(0, cost - paid);
+                    const done = s.status !== 'active' && rem <= 0;
+                    const pct = cost > 0 ? Math.min(100, Math.round((paid / cost) * 100)) : (done ? 100 : 0);
+                    return (
+                      <div key={sid} className="px-3 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-gray-800 dark:text-gray-100 truncate text-sm">
+                            {s.deviceType === 'playstation' ? '🎮 ' : '💻 '}{s.deviceName || sid.slice(-6)}
+                          </span>
+                          {done
+                            ? <span className="px-2 py-0.5 bg-emerald-500 text-white text-[10px] font-bold rounded-full flex-shrink-0">✓ {t('billing.sessionPaymentModal.fullyPaid')}</span>
+                            : s.status === 'active'
+                              ? <span className="px-2 py-0.5 bg-blue-500 text-white text-[10px] font-bold rounded-full animate-pulse flex-shrink-0">⚡ {t('billing.sessionPaymentModal.activeSession')}</span>
+                              : <span className="px-2 py-0.5 bg-orange-500 text-white text-[10px] font-bold rounded-full flex-shrink-0">{fmt(rem)}</span>}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 mt-1.5 text-center">
+                          <div className="bg-gray-50 dark:bg-gray-700/40 rounded-lg px-1 py-1"><p className="text-[9px] text-gray-400 font-bold">{t('billing.sessionPaymentModal.totalCost')}</p><p className="text-xs font-black text-gray-900 dark:text-gray-100">{fmt(cost)}</p></div>
+                          <div className="bg-gray-50 dark:bg-gray-700/40 rounded-lg px-1 py-1"><p className="text-[9px] text-gray-400 font-bold">{t('billing.sessionPaymentModal.paid')}</p><p className="text-xs font-black text-emerald-600 dark:text-emerald-400">{fmt(paid)}</p></div>
+                          <div className="bg-gray-50 dark:bg-gray-700/40 rounded-lg px-1 py-1"><p className="text-[9px] text-gray-400 font-bold">{t('billing.sessionPaymentModal.remaining')}</p><p className={`text-xs font-black ${rem > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'}`}>{fmt(rem)}</p></div>
+                        </div>
+                        <div className="mt-1.5 h-1 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
+                          <div className={`h-full rounded-full ${done ? 'bg-gradient-to-r from-emerald-500 to-green-400' : 'bg-gradient-to-r from-cyan-500 to-sky-400'}`} style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                )}
               </div>
 
               {selected && isUnpaid(selected) && canPayFullBill(user) ? (
@@ -969,12 +1232,28 @@ const Bills = () => {
                       <ArrowLeftRight className="h-4 w-4" />{t('bills.move', 'نقل')}
                     </button>
                   ) : null}
-                  {isUnpaid(selected) && canPartialPayment(user) ? (
+                  {selected && selected.status !== 'cancelled' ? (
+                    <button
+                      onClick={() => openManage(selected)}
+                      className="py-2.5 rounded-xl bg-white dark:bg-gray-700 border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 text-sm font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                    >
+                      <Settings className="h-4 w-4" />{t('billCard.manage', 'إدارة الدفع')}
+                    </button>
+                  ) : null}
+                  {(isUnpaid(selected) || (selected && selected.status === 'paid' && (Number(selected.paid) || 0) > 0)) && canPartialPayment(user) ? (
                     <button
                       onClick={() => setPayItemsBill(selected)}
                       className="py-2.5 rounded-xl bg-white dark:bg-gray-700 border border-indigo-300 dark:border-indigo-700 text-indigo-600 dark:text-indigo-300 text-sm font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
                     >
                       <ListChecks className="h-4 w-4" />{t('bills.payItems', 'دفع أصناف')}
+                    </button>
+                  ) : null}
+                  {((selected as any)?.sessions || []).length > 0 && canPartialPayment(user) ? (
+                    <button
+                      onClick={() => openSessPay(selected)}
+                      className="py-2.5 rounded-xl bg-white dark:bg-gray-700 border border-cyan-300 dark:border-cyan-700 text-cyan-600 dark:text-cyan-300 text-sm font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                    >
+                      <span className="text-base leading-none">🎮</span>{t('billEdit.paySessions', 'دفع الجلسات')}
                     </button>
                   ) : null}
                   {billPhone(selected) ? (
@@ -985,17 +1264,17 @@ const Bills = () => {
                       <MessageCircle className="h-4 w-4" />{t('bills.whatsapp', 'واتساب')}
                     </button>
                   ) : null}
-                  {itemsCount(selected) > 0 && selected.status !== 'cancelled' ? (
-                    <button
-                      onClick={() => void handlePrepPrint(selected)}
-                      className="py-2.5 rounded-xl bg-white dark:bg-gray-700 border border-orange-300 dark:border-orange-700 text-orange-600 dark:text-orange-300 text-sm font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
-                    >
-                      <ChefHat className="h-4 w-4" />{t('bills.prep', 'تحضير')}
-                    </button>
-                  ) : null}
                 </div>
               ) : null}
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {itemsCount(selected) > 0 && selected.status !== 'cancelled' ? (
+                  <button
+                    onClick={() => void handlePrepPrint(selected)}
+                    className="py-2.5 rounded-xl bg-white dark:bg-gray-700 border border-orange-300 dark:border-orange-700 text-orange-600 dark:text-orange-300 text-sm font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                  >
+                    <ChefHat className="h-4 w-4" />{t('bills.prep', 'تحضير')}
+                  </button>
+                ) : null}
                 {canEditBill(user) ? (
                   <button
                     onClick={() => { setShowDetail(false); setBillToEdit(selected); }}
@@ -1149,6 +1428,83 @@ const Bills = () => {
         />
       )}
 
+      {manageBill && (
+        <PaymentManagementModal
+          isOpen={!!manageBill}
+          selectedBill={manageBill}
+          user={user}
+          paymentAmount={mPayAmount} setPaymentAmount={setMPayAmount}
+          paymentMethod={payMethod as PaymentMethod} setPaymentMethod={(m: PaymentMethod) => setPayMethod(m)}
+          paymentDrawer={payDrawer} setPaymentDrawer={setPayDrawer}
+          paymentReference={mPayRef} setPaymentReference={setMPayRef}
+          isProcessingPayment={mProcessing}
+          handlePaymentSubmit={handleManageSubmit}
+          handlePartialPayment={async (b: any) => { setManageBill(null); setPayItemsBill(b); }}
+          handleEndSession={async () => {}}
+          handleEditItemPayment={() => { const b = manageBill; setManageBill(null); if (b) setPayItemsBill(b); }}
+          handleClosePaymentModal={() => setManageBill(null)}
+          setShowCancelConfirmModal={(v: boolean) => { if (v && manageBill) setDeleteTarget(manageBill); }}
+          setShowChangeTableModal={(v: boolean) => { if (v && manageBill) { const b = manageBill; setManageBill(null); setMoveBill(b); } }}
+          setNewTableNumber={() => {}}
+          setShowSessionPaymentModal={() => {}}
+          setShowPaymentModal={(v: boolean) => { if (!v) setManageBill(null); }}
+          setActiveTab={() => {}} setActiveTab3={() => {}}
+          getSessionCost={getLiveSessionCost}
+          formatCurrency={(n: number) => fmt(Number(n) || 0)}
+          showNotification={showNotification}
+          onSplitSubmit={handleManageSplit}
+        />
+      )}
+
+      {/* نافذة دفع الجلسات — مشتركة حرفيًا مع الطاولات */}
+      {sessPayBill && (
+        <SessionPayModal
+          bill={sessPayBill}
+          user={user}
+          getSessionCost={getLiveSessionCost}
+          formatCurrency={(n: number) => fmt(Number(n) || 0)}
+          prefs={sessPayPrefs}
+          onPrefChange={(sid, patch) => setSessPayPrefs(prev => ({ ...prev, [sid]: { method: 'cash', drawer: defaultDrawerForFulfillment((sessPayBill as any)?.fulfillmentType), ...(prev[sid] || {}), ...patch } }))}
+          amount={sessPayAmount}
+          onAmountChange={(v, s) => { setSessPayAmount(v); setSelectedSess(s); }}
+          selectedId={selectedSess ? String((selectedSess as any)._id || (selectedSess as any).id) : null}
+          onSelect={setSelectedSess}
+          onPay={(s) => { void paySessShared(s); }}
+          onEditTime={openSessTimeEdit}
+          onEditPayment={openSessPayEdit}
+          canPay={canPartialPayment(user)}
+          onClose={() => { setSessPayBill(null); setSelectedSess(null); setSessPayAmount(''); setSessPayPrefs({}); }}
+        />
+      )}
+
+
+      {/* تعديل وقت جلسة / دفعة جلسة — مشتركة مع الطاولات */}
+      <EditSessionTimeModal
+        open={!!sessTimeEdit}
+        session={sessTimeEdit}
+        start={sessTimeStart}
+        end={sessTimeEnd}
+        onStartChange={setSessTimeStart}
+        onEndChange={setSessTimeEnd}
+        saving={sessTimeSaving}
+        onClose={() => setSessTimeEdit(null)}
+        onSave={saveSessTime}
+      />
+      <EditSessionPaymentModal
+        open={!!sessPayToEdit}
+        data={sessPayToEdit}
+        amount={sessEditAmount}
+        method={sessEditMethod}
+        drawer={sessEditDrawer}
+        onAmountChange={setSessEditAmount}
+        onMethodChange={setSessEditMethod}
+        onDrawerChange={setSessEditDrawer}
+        saving={sessPaying}
+        onClose={() => setSessPayToEdit(null)}
+        onSave={saveSessPayEdit}
+        formatCurrency={(n: number) => fmt(Number(n) || 0)}
+      />
+
       {/* Edit modal (same as other pages, per bill type) */}
       <BillItemsEditModal
         isOpen={!!billToEdit}
@@ -1157,6 +1513,8 @@ const Bills = () => {
         menuItems={menuItems || []}
         menuSections={menuSections || []}
         menuCategories={menuCategories || []}
+        onPaySessions={openSessPay}
+        showPaySessions={Array.isArray((billToEdit as any)?.sessions) && (billToEdit as any).sessions.length > 0}
         onSuccess={(updated: any) => {
           setBillToEdit(null);
           if (selected && String((selected as any)._id || (selected as any).id) === String((updated as any)?._id || (updated as any)?.id)) setSelected(updated);

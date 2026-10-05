@@ -15,6 +15,7 @@ import arEG from 'antd/locale/ar_EG';
 import enUS_antd from 'antd/locale/en_US';
 import frFR from 'antd/locale/fr_FR';
 import dayjs from 'dayjs';
+import { wallStamp, wallMonth, wallYear } from '../utils/workday';
 import 'dayjs/locale/ar';
 import 'dayjs/locale/en';
 import 'dayjs/locale/fr';
@@ -202,28 +203,23 @@ const Warehouse = () => {
       if (filterType === 'product' && item.isRawMaterial) return false;
       if (filterStock === 'low' && item.currentStock > item.minStock) return false;
       if (filterStock === 'out' && item.currentStock > 0) return false;
-      // Date filters: single bound works; type switch clears the others (see onChange)
+      // Date filters: مقارنة بساعة حائط المنشأة (DST-safe)
       if (dateFilterType === 'range') {
         if (filterDateFrom || filterDateTo) {
-          const itemDate = new Date(item.createdAt);
+          const itemDate = (item as any).createdAt ? wallStamp((item as any).createdAt) : '';
           if (filterDateFrom) {
-            const from = new Date(filterDateFrom + 'T00:00:00');
-            if (itemDate < from) return false;
+            if (!itemDate || itemDate < filterDateFrom + ' 00:00:00') return false;
           }
           if (filterDateTo) {
-            const to = new Date(filterDateTo + 'T23:59:59');
-            if (itemDate > to) return false;
+            if (!itemDate || itemDate > filterDateTo + ' 23:59:59') return false;
           }
         }
       }
       if (dateFilterType === 'month' && filterMonth) {
-        const itemDate = new Date(item.createdAt);
-        const itemMonth = `${itemDate.getFullYear()}-${String(itemDate.getMonth() + 1).padStart(2, '0')}`;
-        if (itemMonth !== filterMonth) return false;
+        if (!(item as any).createdAt || wallMonth((item as any).createdAt) !== filterMonth) return false;
       }
       if (dateFilterType === 'year' && filterYear) {
-        const itemDate = new Date(item.createdAt);
-        if (itemDate.getFullYear().toString() !== filterYear) return false;
+        if (!(item as any).createdAt || wallYear((item as any).createdAt) !== filterYear) return false;
       }
       return true;
     });

@@ -4,8 +4,25 @@ import {
   AlertTriangle, Search, CheckCircle, DollarSign,
   Calendar, Receipt, Table as TableIcon, Eye, EyeOff,
   Gamepad2, ChevronDown, ChevronUp, User as UserIcon,
-  Clock, Zap, History, ArrowLeftRight, QrCode
+  Clock, Zap, History, ArrowLeftRight, QrCode, CalendarDays
 } from 'lucide-react';
+import dayjs, { Dayjs } from 'dayjs';
+import { ConfigProvider, DatePicker } from 'antd';
+import arEG from 'antd/locale/ar_EG';
+import enUS from 'antd/locale/en_US';
+import frFR from 'antd/locale/fr_FR';
+import LocalizedTimePicker from '../components/common/LocalizedTimePicker';
+import { workdayRange } from '../utils/workday';
+
+const getAntdLocale = (language: string) => {
+  switch (language) {
+    case 'ar': return arEG;
+    case 'en': return enUS;
+    case 'fr': return frFR;
+    default: return arEG;
+  }
+};
+import { getLiveSessionCost } from '../utils/sessionCost';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
@@ -39,6 +56,9 @@ import { io, Socket } from 'socket.io-client';
 import { API_BASE_URL } from '../utils/apiBase';
 import '../styles/billing-animations.css';
 import TableButton from '../components/tables/TableButton';
+import SessionPayModal from '../components/tables/SessionPayModal';
+import EditSessionTimeModal from '../components/tables/EditSessionTimeModal';
+import EditSessionPaymentModal from '../components/tables/EditSessionPaymentModal';
 import ChangeTableModal from '../components/tables/ChangeTableModal';
 import TableQrModal from '../components/tables/TableQrModal';
 import PlaystationBillItem from '../components/tables/PlaystationBillItem';
@@ -174,12 +194,48 @@ const Tables: React.FC = () => {
   const [showPayFullBillConfirmModal, setShowPayFullBillConfirmModal] = useState(false);
   const [showSessionPaymentConfirmModal, setShowSessionPaymentConfirmModal] = useState(false);
   const [billToPayFull, setBillToPayFull] = useState<Bill | null>(null);
-  const [sessionToPayData, setSessionToPayData] = useState<{ session: Session; amount: string; method: PaymentMethod } | null>(null);
+  const [sessionToPayData, setSessionToPayData] = useState<{ session: Session; amount: string; method: PaymentMethod; drawer: CashDrawer } | null>(null);
   const [isCancelingBill, setIsCancelingBill] = useState(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
 
   const [isEndingSession, setIsEndingSession] = useState(false);
   const [tableBillsFilter, setTableBillsFilter] = useState('unpaid');
+  // فلتر التاريخ/الوقت لنافذة فواتير الطاولة — يُطبق فقط مع (الكل/مدفوعة)؛ غير المدفوعة تجلب الكل
+  const [tableDateRange, setTableDateRange] = useState<[Dayjs, Dayjs]>(() => {
+    const [start, end] = workdayRange();
+    return [start, end];
+  });
+  const [tableTimeRange, setTableTimeRange] = useState<[Dayjs, Dayjs]>(() => ([
+    dayjs().set('hour', 7).set('minute', 0).set('second', 0).set('millisecond', 0),
+    dayjs().set('hour', 7).set('minute', 0).set('second', 0).set('millisecond', 0),
+  ]));
+  const tableDatedMode = tableBillsFilter === 'all' || tableBillsFilter === 'paid';
+  const handleTableDateChange = (newDates: [Dayjs | null, Dayjs | null] | null, type: 'start' | 'end') => {
+    if (!newDates) return;
+    if (type === 'start' && newDates[0]) {
+      const s = newDates[0].set('hour', tableTimeRange[0].hour()).set('minute', tableTimeRange[0].minute()).set('second', 0).set('millisecond', 0);
+      if (s.valueOf() > tableDateRange[1].valueOf()) return;
+      setTableDateRange([s, tableDateRange[1]]);
+    } else if (type === 'end' && newDates[1]) {
+      const e = newDates[1].set('hour', tableTimeRange[1].hour()).set('minute', tableTimeRange[1].minute()).set('second', 59).set('millisecond', 999);
+      if (tableDateRange[0].valueOf() > e.valueOf()) return;
+      setTableDateRange([tableDateRange[0], e]);
+    }
+  };
+  const handleTableTimeChange = (time: Dayjs | null, type: 'start' | 'end') => {
+    if (!time) return;
+    if (type === 'start') {
+      const s = tableDateRange[0].set('hour', time.hour()).set('minute', time.minute()).set('second', 0).set('millisecond', 0);
+      if (s.valueOf() > tableDateRange[1].valueOf()) return;
+      setTableTimeRange([time, tableTimeRange[1]]);
+      setTableDateRange([s, tableDateRange[1]]);
+    } else {
+      const e = tableDateRange[1].set('hour', time.hour()).set('minute', time.minute()).set('second', 59).set('millisecond', 999);
+      if (tableDateRange[0].valueOf() > e.valueOf()) return;
+      setTableTimeRange([tableTimeRange[0], time]);
+      setTableDateRange([tableDateRange[0], e]);
+    }
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Bill[] | null>(null);
   const [billTypeFilter] = useState<'all' | 'cafe' | 'playstation' | 'computer'>('all');
@@ -190,8 +246,10 @@ const Tables: React.FC = () => {
   const [showSessionPaymentModal, setShowSessionPaymentModal] = useState(false);
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
   const [sessionPaymentAmount, setSessionPaymentAmount] = useState('');
-  const [sessionPaymentMethod, setSessionPaymentMethod] = useState<PaymentMethod>('cash');
-  const [sessionPaymentDrawer, setSessionPaymentDrawer] = useState<CashDrawer>('hall');
+  // ذاكرة الطريقة/الدرج لكل جلسة — تغيير جلسة لا يمس الباقي (الافتراضي كاش/صالة)
+  const [sessPayPrefs, setSessPayPrefs] = useState<Record<string, { method: PaymentMethod; drawer: CashDrawer }>>({});
+  const sessPrefOf = (sid: string): { method: PaymentMethod; drawer: CashDrawer } =>
+    sessPayPrefs[sid] || { method: 'cash', drawer: 'hall' };
   const [isProcessingSessionPayment, setIsProcessingSessionPayment] = useState(false);
   const [showPaidAmount, setShowPaidAmount] = useState(false);
   const [showRemainingAmount, setShowRemainingAmount] = useState(false);
@@ -507,15 +565,20 @@ const loadInitialData = async () => {
     void (async () => {
       try {
         // وضع القائمة الخفيف: صفوف بلا أصناف (التفاصيل تُجلب عند الفتح/الدفع/الطباعة).
+        // التاريخ يُرسل فقط مع (الكل/مدفوعة) لتقليل التحميل.
         const params: any = tableBillsFilter === 'all'
           ? { all: true, limit: 200, table: modalTableId, mode: 'list' }
           : { status: tableBillsFilter, limit: 200, table: modalTableId, mode: 'list' };
+        if (tableBillsFilter === 'all' || tableBillsFilter === 'paid') {
+          params.startDate = tableDateRange[0]?.toISOString();
+          params.endDate = tableDateRange[1]?.toISOString();
+        }
         const r = await api.getBills(params);
         if (!cancelled && r?.success && Array.isArray(r.data)) mergeFetchedBills(r.data as Bill[]);
       } catch {}
     })();
     return () => { cancelled = true; };
-  }, [tableBillsFilter, showUnifiedTableModal, selectedTable, searchQuery, mergeFetchedBills]);
+  }, [tableBillsFilter, showUnifiedTableModal, selectedTable, searchQuery, mergeFetchedBills, tableDateRange[0]?.valueOf(), tableDateRange[1]?.valueOf()]);
 
   // للتوافق مع الكود القديم الذي يستدعي fetchAllTableStatuses
   const fetchAllTableStatuses = useCallback(() => { /* no-op — tableDataMap يتحدث تلقائياً */ }, []);
@@ -525,16 +588,21 @@ const loadInitialData = async () => {
   const modalTableId = selectedTable ? String(selectedTable._id || (selectedTable as any).id) : '';
   const modalBillsFiltered = useMemo(() => {
     const src = searchResults !== null ? searchResults : ((tableBillsMap as any)[modalTableId]?.bills || []);
+    const dated = tableBillsFilter === 'all' || tableBillsFilter === 'paid';
     const arr = (src || []).filter((b: Bill) => {
+      if (dated) {
+        const t = new Date((b as any).createdAt).getTime();
+        if (t < tableDateRange[0].valueOf() || t > tableDateRange[1].valueOf()) return false;
+      }
       if (tableBillsFilter === 'all') return true;
       if (tableBillsFilter === 'unpaid') return ['draft', 'partial', 'overdue'].includes(b.status);
       return b.status === tableBillsFilter;
     });
     return arr;
-  }, [modalTableId, tableBillsFilter, searchResults, tableBillsMap, selectedTable]);
+  }, [modalTableId, tableBillsFilter, searchResults, tableBillsMap, selectedTable, tableDateRange[0]?.valueOf(), tableDateRange[1]?.valueOf()]);
   const modalBillsFeed = useInfiniteList<Bill>({
     pageSize: 20,
-    depsKey: `${modalTableId}|${tableBillsFilter}|${searchQuery}|${showUnifiedTableModal ? 'open' : 'shut'}`,
+    depsKey: `${modalTableId}|${tableBillsFilter}|${searchQuery}|${showUnifiedTableModal ? 'open' : 'shut'}|${(tableBillsFilter === 'all' || tableBillsFilter === 'paid') ? tableDateRange[0].toISOString() + tableDateRange[1].toISOString() : ''}`,
     localItems: modalBillsFiltered,
     getId: (b: any) => String(b._id || b.id),
   });
@@ -598,51 +666,8 @@ const loadInitialData = async () => {
     bill?.sessions?.some((s: any) => (typeof s === 'object' ? s.status : null) === 'active') || false,
   []);
 
-  // حساب التكلفة الفعلية للجلسة ( appending/updating للجلسات النشطة )
-  const getSessionCost = useCallback((session: any): number => {
-    if (!session) return 0;
-    if (session.status !== 'active') {
-      return Number(session.finalCost) || Number(session.totalCost) || 0;
-    }
-    // للجلسات النشطة: احسب من الأجهزة والوقت الفعلي
-    const device = session.deviceId;
-    if (!device || typeof device !== 'object') {
-      return Number(session.finalCost) || Number(session.totalCost) || 0;
-    }
-    const startMs = session.startTime ? new Date(session.startTime).getTime() : 0;
-    if (!startMs) return 0;
-    const now = Date.now();
-    const getRate = (controllers: number) => {
-      if (device.type === 'playstation' && device.playstationRates) {
-        return device.playstationRates[String(controllers)] || 0;
-      }
-      return device.hourlyRate || 0;
-    };
-    let total = 0;
-    if (!session.controllersHistory || session.controllersHistory.length === 0) {
-      const durMin = Math.max(0, (now - startMs)) / 60000;
-      const rate = getRate(session.controllers || 1);
-      total = (durMin * rate) / 60;
-      // مطابقة calculateCost (فرع no-history): ceil إذا كان الكسر من الساعات >= 0.5
-      const hours = durMin / 60;
-      const fracPart = hours - Math.floor(hours);
-      return fracPart >= 0.5 ? Math.ceil(total) : Math.round(total);
-    } else {
-      for (const period of session.controllersHistory) {
-        const pEnd = period.to ? new Date(period.to).getTime() : now;
-        const pStart = period.from ? new Date(period.from).getTime() : 0;
-        if (pStart && pEnd > pStart) {
-          const durMin = (pEnd - pStart) / 60000;
-          const rate = getRate(period.controllers || 1);
-          total += (durMin * rate) / 60;
-        }
-      }
-      // مطابقة calculateCost (فرع history): ceil/round على الساعات المكافئة بنفس المعدل
-      const equivHours = total / (getRate(session.controllers || 1) || 1);
-      const fracPart = equivHours - Math.floor(equivHours);
-      return fracPart >= 0.5 ? Math.ceil(total) : Math.round(total);
-    }
-  }, []);
+  // حساب التكلفة الفعلية للجلسة — مشترك مع الفواتير (utils/sessionCost)
+  const getSessionCost = useCallback((session: any): number => getLiveSessionCost(session), []);
 
   const hasAnyActiveSession = useMemo(() =>
     bills.some(b => hasActiveSession(b)), [bills]);
@@ -1120,7 +1145,7 @@ const loadInitialData = async () => {
         // إغلاق أعلى نافذة مفتوحة (الأخيرة أولاً)
         if (showSessionEndModal) { setShowSessionEndModal(false); setSessionToEnd(null); }
         else if (showChangeTableModal) { setShowChangeTableModal(false); setNewTableNumber(null); }
-        else if (showSessionPaymentModal) { setShowSessionPaymentModal(false); }
+        else if (showSessionPaymentModal) { setShowSessionPaymentModal(false); setSessPayPrefs({}); }
         else if (showPartialPaymentModal) { setShowPartialPaymentModal(false); }
         else if (showPaymentModal) { handleClosePaymentModal(); }
         else if (showUnifiedTableModal) { setShowUnifiedTableModal(false); setSelectedTable(null); }
@@ -2684,7 +2709,8 @@ const loadInitialData = async () => {
     const remaining = target.status === 'active' ? totalCost - paid : (sp?.remainingAmount !== undefined ? sp.remainingAmount : totalCost - paid);
     if (amount > remaining) { showNotification(t('billing.notifications.amountExceedsRemaining', { amount: formatCurrency(amount), remaining: formatCurrency(remaining) }), 'error'); return; }
     setSelectedSession(target);
-    setSessionToPayData({ session: target, amount: sessionPaymentAmount, method: sessionPaymentMethod });
+    const pref = sessPrefOf(String(sid));
+    setSessionToPayData({ session: target, amount: sessionPaymentAmount, method: pref.method, drawer: pref.drawer });
     setShowSessionPaymentConfirmModal(true);
   };
 
@@ -2702,13 +2728,24 @@ const loadInitialData = async () => {
       const bill = await paySessionPartial(selectedBill.id || selectedBill._id, {
         sessionId: sessionToPayData.session._id || sessionToPayData.session.id,
         amount: parseFloat(sessionToPayData.amount), paymentMethod: sessionToPayData.method,
-        drawer: sessionPaymentDrawer,
+        drawer: sessionToPayData.drawer,
       });
       if (bill) {
         setBills(prev => prev.map((b: any) => String(b._id || b.id) === String(selectedBill._id || selectedBill.id) ? { ...b, ...bill, _optimistic: undefined } : b));
         setSelectedBill({ ...bill } as Bill);
         setShowSessionPaymentConfirmModal(false); setSessionToPayData(null);
         setIsProcessingSessionPayment(false); setSessionPaymentAmount(''); setSelectedSession(null);
+        // إعادة جلب كاملة: رد الدفع قد يصل بلا جلسات/دفعات فتختفي من النافذة — ندمج وقائيًا
+        try {
+          const r: any = await api.getBill(selectedBill._id || selectedBill.id);
+          const full = r?.success && r.data ? r.data : null;
+          if (full) {
+            if ((!full.sessions || full.sessions.length === 0) && (snapSelected?.sessions?.length || 0) > 0) full.sessions = snapSelected.sessions;
+            if (!full.sessionPayments && snapSelected?.sessionPayments) full.sessionPayments = snapSelected.sessionPayments;
+            setBills(prev => prev.map((b: any) => String(b._id || b.id) === String(selectedBill._id || selectedBill.id) ? { ...b, ...full, _optimistic: undefined } : b));
+            setSelectedBill({ ...full } as Bill);
+          }
+        } catch {}
         scheduleBackgroundRefetch(true);
         showNotification(t('billing.notifications.sessionPaymentSuccess'), 'success');
       } else {
@@ -2892,7 +2929,27 @@ const billId = (targetBill as any)?.id || (targetBill as any)?._id || selectedBi
   const stableQuickOrder = useCallback((tb: Table, e: React.MouseEvent) => { lastFocusedTableRef.current = tb; handleQuickOrder(tb, e); }, []);
   const stableQuickBilling = useCallback((tb: Table, e: React.MouseEvent) => {
 lastFocusedTableRef.current = tb; handleQuickBilling(tb, e); }, [handleQuickBilling]);
-  // إدارة الدفع من كارت الطاولة — أول فاتورة غير مدفوعة تُفتح في نافذة الإدارة
+  // دفع الجلسات من الكارت/النافذة — أول فاتورة غير مدفوعة بها جلسات (تُجلب كاملة أولًا)
+  const openTableSessionsPay = async (billsArr: any[]) => {
+    const withSessions = (billsArr || []).filter((b: any) => Array.isArray(b.sessions) && b.sessions.length > 0);
+    if (withSessions.length === 0) return;
+    const target = withSessions.find((b: any) => ['draft', 'partial', 'overdue'].includes(b.status)) || withSessions[0];
+    try {
+      const r: any = await api.getBill(target._id || target.id);
+      setSelectedBill(r?.success && r.data ? r.data : (target as Bill));
+    } catch {
+      setSelectedBill(target as Bill);
+    }
+    setSelectedSession(null);
+    setSessionPaymentAmount('');
+    setShowSessionPaymentModal(true);
+  };
+  const stableQuickPaySessions = useCallback((tb: Table, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const tableId = String((tb as any)._id || (tb as any).id || tb);
+    const cardBills = tableCardData.get(tableId)?.tBills || (tableBillsMap as any)[tableId]?.bills || [];
+    void openTableSessionsPay(cardBills);
+  }, [tableCardData, tableBillsMap]);
   const stableQuickManage = useCallback((tb: Table, e: React.MouseEvent) => {
     e.stopPropagation();
     const tableId = String((tb as any)._id || (tb as any).id || tb);
@@ -3421,6 +3478,7 @@ lastFocusedTableRef.current = tb; handleQuickBilling(tb, e); }, [handleQuickBill
                               onQuickOrder={stableQuickOrder}
                               onQuickBilling={stableQuickBilling}
                               onManage={stableQuickManage}
+                              onPaySessions={stableQuickPaySessions}
                               onPayItems={stablePayItems}
                               onDeleteBill={stableDeleteBill}
                               canPayItems={canPartialPayment(user)}
@@ -3751,6 +3809,9 @@ lastFocusedTableRef.current = tb; handleQuickBilling(tb, e); }, [handleQuickBill
                   ...(hasUnpaid && canPartialPayment(user) ? [
                     { key: 'payitems', label: t('billCard.items'), icon: <span className="text-base leading-none">🧾</span>, cls: 'bg-white dark:bg-gray-700 border-indigo-300 dark:border-indigo-700 text-indigo-600 dark:text-indigo-400', show: true, run: () => stablePayItems(selectedTable, stubEvt) },
                   ] as typeof acts : []),
+                  ...(tBills.some((b: Bill) => Array.isArray((b as any).sessions) && (b as any).sessions.length > 0) ? [
+                    { key: 'paysessions', label: t('tables.actions.paySessions', 'دفع الجلسات'), icon: <span className="text-base leading-none">🎮</span>, cls: 'bg-white dark:bg-gray-700 border-cyan-300 dark:border-cyan-700 text-cyan-600 dark:text-cyan-400', show: true, run: () => { void openTableSessionsPay(tBills); } },
+                  ] as typeof acts : []),
                   { key: 'qr', label: t('tables.qr.action'), icon: <QrCode className="h-4 w-4" />, cls: 'bg-white dark:bg-gray-700 border-orange-300 dark:border-orange-700 text-orange-600 dark:text-orange-400', show: !!orgIdForQr, run: () => setQrTable(selectedTable) },
                 ];
                 return acts.filter(a => a.show).map(a => (
@@ -3979,6 +4040,33 @@ lastFocusedTableRef.current = tb; handleQuickBilling(tb, e); }, [handleQuickBill
                         );
                       })()}
                     </div>
+                    {/* فلتر التاريخ/الوقت — يظهر فقط مع (الكل/مدفوعة) */}
+                    {(tableBillsFilter === 'all' || tableBillsFilter === 'paid') && (
+                      <ConfigProvider locale={getAntdLocale(i18n.language)} direction={i18n.language === 'ar' ? 'rtl' : 'ltr'}>
+                        <div className="grid gap-2 sm:grid-cols-2 px-2 sm:px-3 py-2 bg-white dark:bg-gray-800/80 border-b border-gray-200 dark:border-gray-700/60">
+                          <div className="flex items-center gap-2 bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2">
+                            <CalendarDays className="h-4 w-4 text-violet-500 flex-shrink-0" />
+                            <div className="flex-1 min-w-0">
+                              <div className="text-[11px] font-bold text-gray-500 dark:text-gray-400">{t('bills.from', 'من')}</div>
+                              <div className="flex gap-1.5 items-center">
+                                <DatePicker value={tableDateRange[0]} onChange={(d) => handleTableDateChange([d, tableDateRange[1]], 'start')} className="flex-1 min-w-0" />
+                                <LocalizedTimePicker value={tableTimeRange[0]} onChange={(tm) => handleTableTimeChange(tm, 'start')} className="w-24" />
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2">
+                            <CalendarDays className="h-4 w-4 text-emerald-500 flex-shrink-0" />
+                            <div className="flex-1 min-w-0">
+                              <div className="text-[11px] font-bold text-gray-500 dark:text-gray-400">{t('bills.to', 'إلى')}</div>
+                              <div className="flex gap-1.5 items-center">
+                                <DatePicker value={tableDateRange[1]} onChange={(d) => handleTableDateChange([tableDateRange[0], d], 'end')} className="flex-1 min-w-0" />
+                                <LocalizedTimePicker value={tableTimeRange[1]} onChange={(tm) => handleTableTimeChange(tm, 'end')} className="w-24" />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </ConfigProvider>
+                    )}
 
                     {/* إجماليات شرطية: تظهر فقط إذا الفلتر مش "unpaid" أو عند البحث */}
                     {(() => {
@@ -4583,7 +4671,7 @@ lastFocusedTableRef.current = tb; handleQuickBilling(tb, e); }, [handleQuickBill
       <ConfirmModal isOpen={showSessionPaymentConfirmModal} onClose={() => !isProcessingSessionPayment && setShowSessionPaymentConfirmModal(false)}
         onConfirm={confirmSessionPayment}
         title={t('billing.confirmModals.sessionPaymentTitle')}
-        message={`${t('billing.confirmModals.sessionPaymentMessage', { device: sessionToPayData?.session?.deviceName || t('common.unknown'), amount: formatCurrency(parseFloat(sessionToPayData?.amount || '0')), method: paymentMethodLabel(sessionToPayData?.method, t) })} · ${drawerLabel(sessionPaymentDrawer, t)}`}
+        message={`${t('billing.confirmModals.sessionPaymentMessage', { device: sessionToPayData?.session?.deviceName || t('common.unknown'), amount: formatCurrency(parseFloat(sessionToPayData?.amount || '0')), method: paymentMethodLabel(sessionToPayData?.method, t) })} · ${drawerLabel(sessionToPayData?.drawer || 'hall', t)}`}
         confirmText={isProcessingSessionPayment ? t('billing.confirmModals.sessionPaymentProcessing') : t('billing.confirmModals.sessionPaymentConfirm')}
         cancelText={t('billing.confirmModals.sessionPaymentCancel')} confirmColor="bg-blue-600 hover:bg-blue-700" loading={isProcessingSessionPayment} />
 
@@ -4622,111 +4710,24 @@ lastFocusedTableRef.current = tb; handleQuickBilling(tb, e); }, [handleQuickBill
       )}
 
       {/* ── Session Payment Modal ── */}
-      {showSessionPaymentModal && selectedBill && (
-        <ModalPortal>
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-2 sm:p-4 z-[300]">
-          <div className="bg-white dark:bg-gray-800 rounded-lg w-full max-w-4xl max-h-[95vh] sm:max-h-[90vh] overflow-y-auto mx-2 sm:mx-0">
-            <div className="p-3 sm:p-6 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-              <div>
-                <h3 className="text-lg sm:text-xl font-semibold text-gray-900 dark:text-gray-100">{t('billing.sessionPaymentModal.title')}</h3>
-                <p className="text-sm sm:text-base text-gray-600 dark:text-gray-300 mt-1">{t('billing.sessionPaymentModal.subtitle')}</p>
-              </div>
-            </div>
-            <div className="p-3 sm:p-6 space-y-3 sm:space-y-4">
-              {selectedBill.sessions?.map((session: any) => {
-                const sid = session._id || session.id;
-                const sp = selectedBill.sessionPayments?.find((p: any) =>
-                  String(p.sessionId?._id || p.sessionId?.id || p.sessionId) === String(sid)
-                );
-                const isActive = session.status === 'active';
-                const totalCost = sp?.sessionCost || getSessionCost(session);
-                const recordedPaid = Array.isArray((sp as any)?.payments)
-                  ? (sp as any).payments.reduce((sum: number, payment: any) => sum + (Number(payment?.amount) || 0), 0)
-                  : 0;
-                const paidAmt = Math.min(totalCost, Math.max(Number(sp?.paidAmount) || 0, recordedPaid));
-                const remainingAmt = Math.max(0, totalCost - paidAmt);
-                const isFullyPaid = !isActive && remainingAmt <= 0;
-                return (
-                  <div key={sid} className={`border-2 rounded-xl p-3 sm:p-4 ${isFullyPaid ? 'border-green-300 dark:border-green-700 bg-green-50 dark:bg-green-900/20' : isActive ? 'border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/20' : 'border-orange-300 dark:border-orange-700 bg-orange-50 dark:bg-orange-900/20'}`}>
-                    <div className="flex items-start justify-between mb-3 flex-wrap gap-2">
-                      <div className="flex items-center gap-3">
-                        <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${isFullyPaid ? 'bg-gradient-to-br from-green-500 to-emerald-500' : isActive ? 'bg-gradient-to-br from-blue-500 to-cyan-500 animate-pulse' : 'bg-gradient-to-br from-orange-500 to-red-500'}`}>
-                          <span className="text-2xl">{session.deviceType === 'playstation' ? '🎮' : '💻'}</span>
-                        </div>
-                        <div>
-                          <h4 className="font-bold text-base sm:text-lg text-gray-900 dark:text-gray-100">{session.deviceName}</h4>
-                          <p className="text-sm sm:text-base text-gray-600 dark:text-gray-400">{session.deviceType === 'playstation' ? t('billing.gamingDevices.playstation') : t('billing.gamingDevices.computer')}</p>
-                        </div>
-                      </div>
-                      <div className="flex flex-col gap-1 items-end">
-                        {isFullyPaid && <span className="px-2 sm:px-3 py-1 bg-green-500 text-white text-xs sm:text-sm font-bold rounded-full">✓ {t('billing.sessionPaymentModal.fullyPaid')}</span>}
-                        {isActive && <span className="px-2 sm:px-3 py-1 bg-blue-500 text-white text-xs sm:text-sm font-bold rounded-full animate-pulse">⚡ {t('billing.sessionPaymentModal.activeSession')}</span>}
-                        {session.status === 'completed' && !isFullyPaid && canEditSessionTime(user) && (
-                          <button onClick={() => handleEditSessionTime(session)} className="px-2 sm:px-3 py-1 bg-purple-500 hover:bg-purple-600 text-white text-xs sm:text-sm font-bold rounded-lg flex items-center gap-1">
-                            <Calendar className="h-3 w-3" /><span className="hidden sm:inline">{t('billing.editTime')}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 sm:gap-3 mb-3">
-                      <div className="text-center p-2 bg-white dark:bg-gray-700 rounded-lg"><p className="text-xs text-gray-600 dark:text-gray-400">{t('billing.sessionPaymentModal.totalCost')}</p><p className="font-bold text-sm sm:text-base text-gray-900 dark:text-gray-100">{formatCurrency(totalCost)}</p></div>
-                      <div className="text-center p-2 bg-white dark:bg-gray-700 rounded-lg"><p className="text-xs text-gray-600 dark:text-gray-400">{t('billing.sessionPaymentModal.paid')}</p><p className="font-bold text-sm sm:text-base text-blue-600 dark:text-blue-400">{formatCurrency(paidAmt)}</p></div>
-                      <div className="text-center p-2 bg-white dark:bg-gray-700 rounded-lg"><p className="text-xs text-gray-600 dark:text-gray-400">{t('billing.sessionPaymentModal.remaining')}</p><p className="font-bold text-sm sm:text-base text-red-600 dark:text-red-400">{formatCurrency(remainingAmt)}</p></div>
-                    </div>
-                    {!isFullyPaid && (
-                      <div className="space-y-2">
-                        <div className="grid grid-cols-4 gap-1.5">
-                          {PAYMENT_METHODS.map(m => (
-                            <button key={m} type="button" onClick={() => { setSessionPaymentMethod(m); setSelectedSession(session); }}
-                              className={`py-1.5 rounded-lg border-2 text-center text-xs sm:text-sm font-bold transition-all ${
-                                sessionPaymentMethod === m ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300' : 'border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-400 hover:border-blue-300'
-                              }`}>
-                              {paymentMethodIcon(m)} {paymentMethodLabel(m, t)}
-                            </button>
-                          ))}
-                        </div>
-                        <DrawerSelect value={sessionPaymentDrawer} onChange={setSessionPaymentDrawer} className="w-full" showLabels={true} />
-                        <div className="flex flex-col sm:flex-row gap-2">
-                          <input type="text" inputMode="numeric" placeholder={t('billing.sessionPaymentModal.amountPlaceholder')}
-                            value={selectedSession?._id === sid || selectedSession?.id === sid ? sessionPaymentAmount : ''}
-                            onChange={e => { const v = e.target.value; if (v === '' || /^\d+$/.test(v)) { setSessionPaymentAmount(v); setSelectedSession(session); } }}
-                            className="flex-1 border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm sm:text-base" />
-                          <button onClick={async () => { await handlePaySessionPartial(session); }}
-                            disabled={!canPartialPayment(user) || !sessionPaymentAmount || parseInt(sessionPaymentAmount) <= 0 || (selectedSession?._id !== sid && selectedSession?.id !== sid)}
-                            className="px-4 sm:px-6 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white font-bold rounded-lg transition-colors text-sm sm:text-base whitespace-nowrap">
-                            {t('billing.sessionPaymentModal.payButton')}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    {sp?.payments && sp.payments.length > 0 && (
-                      <div className="mt-3 pt-3 border-t border-gray-200 dark:border-gray-600">
-                        <p className="text-sm font-medium text-gray-600 dark:text-gray-400 mb-2">{t('billing.sessionPaymentModal.previousPayments')}:</p>
-                        <div className="space-y-1">
-                          {sp.payments.map((payment: any, idx: number) => (
-                            <div key={idx} className="flex justify-between items-center text-sm bg-white dark:bg-gray-700 p-2 rounded gap-2">
-                              <span className="text-gray-600 dark:text-gray-400 truncate flex-1">{formatCurrency(payment.amount)} - {paymentMethodLabel(payment.method || 'cash', t)}</span>
-                              {canEditPartialPayment(user) && (
-                                <button onClick={() => handleEditSessionPayment(session, payment, idx)} className="text-blue-600 hover:text-blue-800 dark:text-blue-400 font-medium whitespace-nowrap">{t('common.edit')}</button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="p-3 sm:p-6 border-t border-gray-200 dark:border-gray-700 flex justify-end">
-              <button onClick={() => { setShowSessionPaymentModal(false); setSelectedSession(null); setSessionPaymentAmount(''); }}
-                className="px-4 sm:px-6 py-2 bg-gray-600 hover:bg-gray-700 text-white font-bold rounded-lg transition-colors text-sm sm:text-base">
-                {t('common.close')}
-              </button>
-            </div>
-          </div>
-        </div>
-        </ModalPortal>
+      {showSessionPaymentModal && (
+        <SessionPayModal
+          bill={selectedBill}
+          user={user}
+          getSessionCost={getSessionCost}
+          formatCurrency={formatCurrency}
+          prefs={sessPayPrefs}
+          onPrefChange={(sid, patch) => setSessPayPrefs(p => ({ ...p, [sid]: { method: 'cash', drawer: 'hall', ...(p[sid] || {}), ...patch } }))}
+          amount={sessionPaymentAmount}
+          onAmountChange={(v, s) => { setSessionPaymentAmount(v); setSelectedSession(s); }}
+          selectedId={selectedSession ? String((selectedSession as any)._id || (selectedSession as any).id) : null}
+          onSelect={setSelectedSession}
+          onPay={(s) => { void handlePaySessionPartial(s); }}
+          onEditTime={handleEditSessionTime}
+          onEditPayment={handleEditSessionPayment}
+          canPay={canPartialPayment(user)}
+          onClose={() => { setShowSessionPaymentModal(false); setSelectedSession(null); setSessionPaymentAmount(''); setSessPayPrefs({}); }}
+        />
       )}
 
       {showChangeTableModal && selectedBill && (
@@ -4753,36 +4754,18 @@ lastFocusedTableRef.current = tb; handleQuickBilling(tb, e); }, [handleQuickBill
       )}
 
       {/* ── Edit Session Time Modal ── */}
-      {showEditSessionTimeModal && sessionToEdit && (
-        <ModalPortal>
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[300] p-4">
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-md w-full p-6">
-            <div className="flex items-center justify-between mb-6">
-              <h3 className="text-3xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2"><Calendar className="h-6 w-6 text-purple-600" />{t('billing.editSessionTime')}</h3>
-              <button onClick={() => { setShowEditSessionTimeModal(false); setSessionToEdit(null); }} className="text-gray-500 hover:text-gray-700 dark:text-gray-400" disabled={isEditingSessionTime}><X className="h-6 w-6" /></button>
-            </div>
-            <div className="space-y-4">
-              <div className="bg-purple-50 dark:bg-purple-900/20 p-4 rounded-lg"><p className="text-lg font-medium text-gray-700 dark:text-gray-300">{sessionToEdit.deviceName}</p></div>
-              <div>
-                <label className="block text-lg font-medium text-gray-700 dark:text-gray-300 mb-2">{t('billing.startTime')}</label>
-                <input type="datetime-local" value={editSessionStartTime} onChange={e => setEditSessionStartTime(e.target.value)} className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-purple-500 dark:bg-gray-700 dark:text-gray-100" disabled={isEditingSessionTime} />
-              </div>
-              <div>
-                <label className="block text-lg font-medium text-gray-700 dark:text-gray-300 mb-2">{t('billing.endTime')}</label>
-                <input type="datetime-local" value={editSessionEndTime} onChange={e => setEditSessionEndTime(e.target.value)} className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-purple-500 dark:bg-gray-700 dark:text-gray-100" disabled={isEditingSessionTime} />
-              </div>
-            </div>
-            <div className="flex gap-3 mt-6">
-              <button onClick={() => { setShowEditSessionTimeModal(false); setSessionToEdit(null); }} disabled={isEditingSessionTime}
-                className="flex-1 px-4 py-2 bg-gray-200 dark:bg-gray-600 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-500 text-gray-900 dark:text-gray-100">{t('common.cancel')}</button>
-              <button onClick={handleSaveSessionTime} disabled={isEditingSessionTime}
-                className={`flex-1 px-4 py-2 rounded-lg flex items-center justify-center ${isEditingSessionTime ? 'bg-purple-400 cursor-not-allowed' : 'bg-purple-600 hover:bg-purple-700'} text-white`}>
-                {isEditingSessionTime ? <><svg className="animate-spin h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>{t('common.saving')}</> : t('common.save')}
-              </button>
-            </div>
-          </div>
-        </div>
-        </ModalPortal>
+      {showEditSessionTimeModal && (
+        <EditSessionTimeModal
+          open={!!sessionToEdit}
+          session={sessionToEdit}
+          start={editSessionStartTime}
+          end={editSessionEndTime}
+          onStartChange={setEditSessionStartTime}
+          onEndChange={setEditSessionEndTime}
+          saving={isEditingSessionTime}
+          onClose={() => { setShowEditSessionTimeModal(false); setSessionToEdit(null); }}
+          onSave={handleSaveSessionTime}
+        />
       )}
 
       {/* ── Edit Controllers Period Modal ── */}
@@ -4821,51 +4804,21 @@ lastFocusedTableRef.current = tb; handleQuickBilling(tb, e); }, [handleQuickBill
         </ModalPortal>
       )}
 
-      {/* ── Edit Session Payment Modal ── */}
-      {showEditPaymentModal && paymentToEdit && (
-        <ModalPortal>
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[300] p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-lg w-full my-8">
-            <div className="bg-gradient-to-r from-blue-600 to-cyan-600 p-6 rounded-t-xl flex items-center justify-between">
-              <h3 className="text-3xl font-bold text-white flex items-center gap-2"><DollarSign className="h-6 w-6" />{t('billing.editPayment.title')}</h3>
-              <button onClick={() => { setShowEditPaymentModal(false); setPaymentToEdit(null); }} disabled={isEditingPayment} className="text-white hover:text-gray-200"><X className="h-6 w-6" /></button>
-            </div>
-            <div className="p-6 space-y-5 max-h-[calc(100vh-200px)] overflow-y-auto">
-              <div className="bg-gradient-to-br from-blue-50 to-cyan-50 dark:from-blue-900/20 dark:to-cyan-900/20 p-4 rounded-xl border-2 border-blue-200 dark:border-blue-700">
-                <p className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-1">{paymentToEdit.session.deviceName}</p>
-                <p className="text-base text-gray-600 dark:text-gray-400">{paymentToEdit.session.deviceType === 'playstation' ? t('billing.gamingDevices.playstation') : t('billing.gamingDevices.computer')}</p>
-              </div>
-              <div>
-                <label className="block text-lg font-semibold text-gray-700 dark:text-gray-300 mb-2">{t('billing.editPayment.newAmount')}</label>
-                <input type="number" value={editPaymentAmount} onChange={e => setEditPaymentAmount(e.target.value)} placeholder={t('billing.editPayment.amountPlaceholder')}
-                  className="w-full px-4 py-3 text-2xl font-semibold border-2 border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-gray-100" disabled={isEditingPayment} min="0" step="0.01" />
-              </div>
-              <div>
-                <label className="block text-lg font-semibold text-gray-700 dark:text-gray-300 mb-3">{t('billing.editPayment.newMethod')}</label>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                  {PAYMENT_METHODS.map(m => (
-                    <button key={m} onClick={() => setEditPaymentMethod(m)} disabled={isEditingPayment}
-                      className={`p-4 border-2 rounded-xl text-center transition-all ${editPaymentMethod === m ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 shadow-lg scale-105' : 'border-gray-200 dark:border-gray-600 hover:border-gray-300'}`}>
-                      <div className="text-5xl mb-2">{paymentMethodIcon(m)}</div>
-                      <div className="text-base font-semibold">{paymentMethodLabel(m, t)}</div>
-                    </button>
-                  ))}
-                </div>
-                <DrawerSelect value={editPaymentDrawer} onChange={setEditPaymentDrawer} className="w-full" showLabels={true} />
-              </div>
-            </div>
-            <div className="flex gap-3 p-6 bg-gray-50 dark:bg-gray-900/50 rounded-b-xl border-t border-gray-200 dark:border-gray-700">
-              <button onClick={() => { setShowEditPaymentModal(false); setPaymentToEdit(null); }} disabled={isEditingPayment}
-                className="flex-1 px-4 py-2 bg-gray-200 dark:bg-gray-600 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-500 text-gray-900 dark:text-gray-100">{t('common.cancel')}</button>
-              <button onClick={handleSaveEditedPayment} disabled={isEditingPayment}
-                className={`flex-1 px-4 py-2 rounded-lg flex items-center justify-center ${isEditingPayment ? 'bg-blue-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'} text-white`}>
-                {isEditingPayment ? <><svg className="animate-spin h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>{t('common.saving')}</> : t('billing.editPayment.save')}
-              </button>
-            </div>
-          </div>
-        </div>
-        </ModalPortal>
-      )}
+      {/* ── Edit Session Payment Modal (مشترك) ── */}
+      <EditSessionPaymentModal
+        open={showEditPaymentModal}
+        data={paymentToEdit}
+        amount={editPaymentAmount}
+        method={editPaymentMethod}
+        drawer={editPaymentDrawer}
+        onAmountChange={setEditPaymentAmount}
+        onMethodChange={setEditPaymentMethod}
+        onDrawerChange={setEditPaymentDrawer}
+        saving={isEditingPayment}
+        onClose={() => { setShowEditPaymentModal(false); setPaymentToEdit(null); }}
+        onSave={handleSaveEditedPayment}
+        formatCurrency={formatCurrency}
+      />
 
       {/* ── Edit Item Payment Modal ── */}
       {showEditItemPaymentModal && itemPaymentToEdit && (

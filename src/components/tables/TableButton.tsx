@@ -28,6 +28,8 @@ export interface TableButtonProps {
   onQuickEditBill?: (table: Table, e: React.MouseEvent) => void;
   /** دفع أصناف (كالتيك أوي/الدليفري) — لأول فاتورة غير مدفوعة */
   onPayItems?: (table: Table, e: React.MouseEvent) => void;
+  /** دفع الجلسات — يظهر فقط عند وجود جلسات على الطاولة */
+  onPaySessions?: (table: Table, e: React.MouseEvent) => void;
   /** إدارة الدفع — لأول فاتورة غير مدفوعة (يظهر فقط عند وجودها) */
   onManage?: (table: Table, e: React.MouseEvent) => void;
   /** حذف (لأول فاتورة غير مدفوعة — بتأكيد مزدوج) */
@@ -46,7 +48,7 @@ export interface TableButtonProps {
   pendingRequestsCount?: number;
 }
 
-const TableButton = React.memo<TableButtonProps>(({ table, isSelected, isOccupied, tableBills, tableOrdersCount, activeSessionType, activeSessionCount = 0, sessionUrgency = 'none', onClick, onOpen, onQuickOrder, onQuickBilling, onEndAllSessions, onQuickPrint, onQuickChangeTable, onQuickEditBill, onPayItems, onManage, onDeleteBill, canPayItems = false, canDelete = false,            onHoverChange, liveExtra = 0, pendingRequestsCount = 0, method, onMethodChange, drawer, onDrawerChange }) => {
+const TableButton = React.memo<TableButtonProps>(({ table, isSelected, isOccupied, tableBills, tableOrdersCount, activeSessionType, activeSessionCount = 0, sessionUrgency = 'none', onClick, onOpen, onQuickOrder, onQuickBilling, onEndAllSessions, onQuickPrint, onQuickChangeTable, onQuickEditBill, onPayItems, onPaySessions, onManage, onDeleteBill, canPayItems = false, canDelete = false,            onHoverChange, liveExtra = 0, pendingRequestsCount = 0, method, onMethodChange, drawer, onDrawerChange }) => {
   const { t, i18n } = useTranslation();
   const [showTooltip, setShowTooltip] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -287,6 +289,15 @@ const TableButton = React.memo<TableButtonProps>(({ table, isSelected, isOccupie
                   title={t('tableBtn.printTitle')}>
                   <Printer className="h-3.5 w-3.5" />
                   <span>{t('tableBtn.print')}</span>
+                </button>
+              )}
+              {(onPaySessions && tableBills.some(b => Array.isArray(b.sessions) && b.sessions.length > 0)) && (
+                <button
+                  onClick={(e) => onPaySessions(table, e)}
+                  className="min-h-8 bg-white hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-gray-800 text-cyan-600 dark:text-cyan-400 text-xs font-bold rounded-md flex items-center justify-center gap-1 shadow border border-cyan-200 dark:border-cyan-800 transition-all"
+                  title={t('tables.actions.paySessions', 'دفع الجلسات')}>
+                  <span className="text-sm leading-none">🎮</span>
+                  <span>{t('tables.actions.paySessions', 'دفع الجلسات')}</span>
                 </button>
               )}
               {(onManage && hasUnpaidBills) && (

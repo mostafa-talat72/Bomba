@@ -18,6 +18,7 @@ import Order from "../models/Order.js";
 import InventoryItem from "../models/InventoryItem.js";
 import Cost from "../models/Cost.js";
 import { getDateRange } from "../utils/helpers.js";
+import { orgTzFromReq } from "../utils/tzDay.js";
 import { getReportEligibleOrderIds } from "../utils/reportOrderFilter.js";
 
 const router = express.Router();
@@ -71,15 +72,16 @@ router.get("/sold-items", authorize("soldItems", "all"), async (req, res) => {
     try {
         const { dateFilter, startDate: rawStart, endDate: rawEnd } = req.query;
         
-        // Build date filter using shared getDateRange
+        // Build date filter using shared getDateRange (org timezone for presets)
+        const rtz = await orgTzFromReq(req).catch(() => null);
         let dateQuery = {};
         if (dateFilter === 'custom' && rawStart && rawEnd) {
-            const { startDate, endDate } = getDateRange({ startDate: rawStart, endDate: rawEnd });
+            const { startDate, endDate } = getDateRange({ startDate: rawStart, endDate: rawEnd }, rtz);
             dateQuery = {
                 createdAt: { $gte: startDate, $lte: endDate }
             };
         } else if (dateFilter && dateFilter !== 'all') {
-            const { startDate, endDate } = getDateRange(dateFilter);
+            const { startDate, endDate } = getDateRange(dateFilter, rtz);
             dateQuery = {
                 createdAt: { $gte: startDate, $lte: endDate }
             };

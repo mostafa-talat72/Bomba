@@ -73,19 +73,32 @@ export const getCosts = async (req, res) => {
         }
 
         // Enhanced date range filter - only filter by cost date for better performance
+        // YYYY-MM-DD تُفسر كيوم كامل بتوقيت المنشأة (DST-safe) — لا midnight UTC ولا يوم ناقص
         if (startDate || endDate) {
+            const { dayBoundsInTz, isDateOnly, orgTzFromReq } = await import("../utils/tzDay.js");
+            const tz = await orgTzFromReq(req);
             const dateFilter = {};
-            
+
             if (startDate) {
-                const start = new Date(startDate);
-                // Use the exact time provided by the user
-                dateFilter.$gte = start;
+                if (isDateOnly(startDate)) {
+                    const b = dayBoundsInTz(startDate, tz);
+                    if (b) dateFilter.$gte = b.start;
+                    else dateFilter.$gte = new Date(startDate);
+                } else {
+                    // Use the exact time provided by the user
+                    dateFilter.$gte = new Date(startDate);
+                }
             }
-            
+
             if (endDate) {
-                const end = new Date(endDate);
-                // Use the exact time provided by the user
-                dateFilter.$lte = end;
+                if (isDateOnly(endDate)) {
+                    const b = dayBoundsInTz(endDate, tz);
+                    if (b) dateFilter.$lte = b.end;
+                    else dateFilter.$lte = new Date(endDate);
+                } else {
+                    // Use the exact time provided by the user
+                    dateFilter.$lte = new Date(endDate);
+                }
             }
 
             query.date = dateFilter;
@@ -905,39 +918,45 @@ export const getCostsSummary = async (req, res) => {
     try {
         const { period = "month" } = req.query;
 
+        // حدود بتوقيت المنشأة (DST-safe) — موحدة مع باقي التقارير ($gte/$lte).
+        // الأسبوع يبدأ السبت كالتطبيق (لا الأحد الافتراضي).
+        const { dayBoundsInTz, monthBoundsInTz, wallParts, wallDayStartUtc, orgTzFromReq } = await import("../utils/tzDay.js");
+        const tz = await orgTzFromReq(req);
+        const p2 = (n) => String(n).padStart(2, '0');
+        const DB = (y, m, d) => dayBoundsInTz(`${y}-${p2(m)}-${p2(d)}`, tz);
+        const w = wallParts(new Date(), tz);
         let startDate, endDate;
-        const now = new Date();
 
         switch (period) {
-            case "today":
-                startDate = new Date(
-                    now.getFullYear(),
-                    now.getMonth(),
-                    now.getDate()
-                );
-                endDate = new Date(
-                    now.getFullYear(),
-                    now.getMonth(),
-                    now.getDate() + 1
-                );
+            case "today": {
+                const b = DB(w.y, w.m, w.d);
+                startDate = b.start; endDate = b.end;
                 break;
-            case "week":
-                startDate = new Date(now.setDate(now.getDate() - now.getDay()));
-                endDate = new Date(
-                    now.setDate(now.getDate() - now.getDay() + 7)
-                );
+            }
+            case "week": {
+                const dow = new Date(Date.UTC(w.y, w.m - 1, w.d, 12)).getUTCDay(); // 0=Sun..6=Sat
+                const back = (dow + 1) % 7; // أيام منذ السبت
+                const wsT = new Date(Date.UTC(w.y, w.m - 1, w.d, 12) - back * 86400000);
+                const weT = new Date(Date.UTC(w.y, w.m - 1, w.d, 12) + (6 - back) * 86400000);
+                startDate = DB(wsT.getUTCFullYear(), wsT.getUTCMonth() + 1, wsT.getUTCDate()).start;
+                endDate = DB(weT.getUTCFullYear(), weT.getUTCMonth() + 1, weT.getUTCDate()).end;
                 break;
-            case "month":
-                startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-                endDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+            }
+            case "month": {
+                const b = monthBoundsInTz(`${w.y}-${p2(w.m)}`, tz);
+                startDate = b.start; endDate = b.end;
                 break;
-            case "year":
-                startDate = new Date(now.getFullYear(), 0, 1);
-                endDate = new Date(now.getFullYear() + 1, 0, 1);
+            }
+            case "year": {
+                const s = wallDayStartUtc(w.y, 1, 1, tz);
+                const e = wallDayStartUtc(w.y + 1, 1, 1, tz);
+                startDate = s; endDate = new Date(e.getTime() - 1);
                 break;
-            default:
-                startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-                endDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+            }
+            default: {
+                const b = monthBoundsInTz(`${w.y}-${p2(w.m)}`, tz);
+                startDate = b.start; endDate = b.end;
+            }
         }
 
         // Organization matching unified for $match (no auto-cast there unlike find/count)
@@ -946,7 +965,7 @@ export const getCostsSummary = async (req, res) => {
         const summary = await Cost.aggregate([
             {
                 $match: {
-                    date: { $gte: startDate, $lt: endDate },
+                    date: { $gte: startDate, $lte: endDate },
                     ...orgMatch,
                 },
             },
@@ -966,7 +985,7 @@ export const getCostsSummary = async (req, res) => {
         const totalCosts = await Cost.aggregate([
             {
                 $match: {
-                    date: { $gte: startDate, $lt: endDate },
+                    date: { $gte: startDate, $lte: endDate },
                     ...orgMatch,
                 },
             },

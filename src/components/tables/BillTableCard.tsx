@@ -476,23 +476,50 @@ const BillTableCard = React.memo<BillTableCardProps>(({
         )}
         {!isOccupied && (
           <div className="hidden sm:block absolute inset-x-1 bottom-1 z-20 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity duration-200">
-            <div className="flex gap-1">
+            <div className="grid grid-cols-2 gap-1">
+            {onPrepPrint && ordersCount > 0 && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onPrepPrint(bill); }}
+              className="py-1 text-xs font-bold rounded-lg flex items-center justify-center gap-1 shadow-md border transition-all bg-white hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-gray-800 text-orange-600 dark:text-orange-400 border-orange-200 dark:border-orange-800"
+              title={t('billCard.prepOrders')}>
+              <ChefHat className="h-3.5 w-3.5" />
+              <span>{t('billCard.prepOrders')}</span>
+            </button>
+            )}
+            {onPrint && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onPrint(bill); }}
+              className="py-1 text-xs font-bold rounded-lg flex items-center justify-center gap-1 shadow-md border transition-all bg-white hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-600"
+              title={t('billCard.printBill')}>
+              <Printer className="h-3.5 w-3.5" />
+              <span>{t('billCard.printBill')}</span>
+            </button>
+            )}
+            {onWhatsApp && kind !== 'takeaway' && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onWhatsApp(bill); }}
+              className="py-1 text-xs font-bold rounded-lg flex items-center justify-center gap-1 shadow-md border transition-all bg-white hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-gray-800 text-green-600 dark:text-green-400 border-green-200 dark:border-green-800"
+              title={t('billCard.whatsapp')}>
+              <MessageCircle className="h-3.5 w-3.5" />
+              <span>{t('billCard.whatsapp')}</span>
+            </button>
+            )}
             {onManage && (
             <button
               onClick={(e) => { e.stopPropagation(); onManage(bill); }}
-              className="flex-1 py-1 text-xs font-bold rounded-lg flex items-center justify-center gap-1 shadow-md border transition-all bg-white hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-gray-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
+              className="py-1 text-xs font-bold rounded-lg flex items-center justify-center gap-1 shadow-md border transition-all bg-white hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-gray-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
               title={t('billCard.manage', 'إدارة الدفع')}>
               <Settings className="h-3.5 w-3.5" />
               <span>{t('billCard.manage', 'إدارة الدفع')}</span>
             </button>
             )}
+            </div>
             <button
               onClick={(e) => { e.stopPropagation(); if (confirmDel) { setConfirmDel(false); onDelete(bill); } else { setConfirmDel(true); setTimeout(() => setConfirmDel(false), 3000); } }}
-              className={`flex-1 py-1 text-xs font-bold rounded-lg flex items-center justify-center gap-1 shadow-md border transition-all ${confirmDel ? 'bg-red-700 text-white border-red-800 animate-pulse' : 'bg-red-500 hover:bg-red-600 text-white border-red-600'}`}
+              className={`mt-1 w-full py-1 text-xs font-bold rounded-lg flex items-center justify-center gap-1 shadow-md border transition-all ${confirmDel ? 'bg-red-700 text-white border-red-800 animate-pulse' : 'bg-red-500 hover:bg-red-600 text-white border-red-600'}`}
               title={t('billCard.deleteBillTitle')}>
-              <span>{confirmDel ? t('billCard.confirmShort') : t('billCard.delete')}</span>
+              <span>{confirmDel ? t('billCard.confirmDelete') : t('billCard.delete')}</span>
             </button>
-            </div>
           </div>
         )}
       </div>

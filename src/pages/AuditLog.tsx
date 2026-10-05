@@ -6,6 +6,7 @@ import {
   DollarSign, Gamepad2, ShoppingCart, Info, Loader2, Receipt,
 } from 'lucide-react';
 import api from '../services/api';
+import { orgTz } from '../utils/workday';
 import { useApp } from '../context/AppContext';
 
 // عائلة الحدث → أيقونة وألوان الشارة (فاتح/داكن)
@@ -80,7 +81,7 @@ const AuditLogPage = () => {
   }, [searchUser]);
 
   const fmtDate = (d: any) => {
-    try { return new Date(d).toLocaleString(i18n.language === 'ar' ? 'ar-EG' : i18n.language); } catch { return '—'; }
+    try { return new Date(d).toLocaleString(i18n.language === 'ar' ? 'ar-EG' : i18n.language, { timeZone: orgTz() }); } catch { return '--'; }
   };
 
   const relTime = (d: any) => {

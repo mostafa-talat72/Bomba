@@ -1,6 +1,83 @@
 {
   "backups": [
     {
+      "fileName": "bomba-backup-2026-10-05T00-32-20-002Z.json.gz",
+      "path": "احتياطيه\\bomba-backup-2026-10-05T00-32-20-002Z.json.gz",
+      "secondaryPath": null,
+      "size": 26712204,
+      "documents": 85221,
+      "collections": 37,
+      "encrypted": false,
+      "verified": true,
+      "createdAt": "2026-10-05T00:32:20.002Z"
+    },
+    {
+      "fileName": "bomba-backup-2026-10-05T00-00-00-740Z.json.gz",
+      "path": "احتياطيه\\bomba-backup-2026-10-05T00-00-00-740Z.json.gz",
+      "secondaryPath": null,
+      "size": 26710326,
+      "documents": 85023,
+      "collections": 37,
+      "encrypted": false,
+      "verified": true,
+      "createdAt": "2026-10-05T00:00:00.740Z"
+    },
+    {
+      "fileName": "bomba-backup-2026-10-04T23-00-00-972Z.json.gz",
+      "path": "احتياطيه\\bomba-backup-2026-10-04T23-00-00-972Z.json.gz",
+      "secondaryPath": null,
+      "size": 26711536,
+      "documents": 85075,
+      "collections": 37,
+      "encrypted": false,
+      "verified": true,
+      "createdAt": "2026-10-04T23:00:00.972Z"
+    },
+    {
+      "fileName": "bomba-backup-2026-10-04T22-00-00-776Z.json.gz",
+      "path": "احتياطيه\\bomba-backup-2026-10-04T22-00-00-776Z.json.gz",
+      "secondaryPath": null,
+      "size": 26700251,
+      "documents": 84812,
+      "collections": 37,
+      "encrypted": false,
+      "verified": true,
+      "createdAt": "2026-10-04T22:00:00.776Z"
+    },
+    {
+      "fileName": "bomba-backup-2026-10-04T21-00-00-088Z.json.gz",
+      "path": "احتياطيه\\bomba-backup-2026-10-04T21-00-00-088Z.json.gz",
+      "secondaryPath": null,
+      "size": 26680135,
+      "documents": 84171,
+      "collections": 37,
+      "encrypted": false,
+      "verified": true,
+      "createdAt": "2026-10-04T21:00:00.088Z"
+    },
+    {
+      "fileName": "bomba-backup-2026-10-04T20-00-00-993Z.json.gz",
+      "path": "احتياطيه\\bomba-backup-2026-10-04T20-00-00-993Z.json.gz",
+      "secondaryPath": null,
+      "size": 26672768,
+      "documents": 84716,
+      "collections": 37,
+      "encrypted": false,
+      "verified": true,
+      "createdAt": "2026-10-04T20:00:00.993Z"
+    },
+    {
+      "fileName": "bomba-backup-2026-10-04T19-00-00-267Z.json.gz",
+      "path": "احتياطيه\\bomba-backup-2026-10-04T19-00-00-267Z.json.gz",
+      "secondaryPath": null,
+      "size": 26684972,
+      "documents": 85032,
+      "collections": 37,
+      "encrypted": false,
+      "verified": true,
+      "createdAt": "2026-10-04T19:00:00.267Z"
+    },
+    {
       "fileName": "bomba-backup-2026-10-03T17-00-00-248Z.json.gz",
       "path": "احتياطيه\\bomba-backup-2026-10-03T17-00-00-248Z.json.gz",
       "secondaryPath": null,

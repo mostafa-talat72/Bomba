@@ -1175,7 +1175,7 @@ const sessionController = {
                 if (bill) {
                     // Check if this session is fully paid
                     const sessionPayment = bill.sessionPayments?.find(
-                        sp => sp.sessionId.toString() === session._id.toString()
+                        sp => sp.sessionId?.toString() === session._id.toString()
                     );
                     
                     if (sessionPayment && sessionPayment.remainingAmount === 0) {
@@ -2321,7 +2321,7 @@ await updatedBill.populate([
                 // نقل sessionPayments المرتبطة بهذه الجلسة
                 if (bill.sessionPayments && bill.sessionPayments.length > 0) {
                     const sessionPaymentsToTransfer = bill.sessionPayments.filter(sp => 
-                        sp.sessionId.toString() === sessionIdStr
+                        sp.sessionId?.toString() === sessionIdStr
                     );
                     
                     if (sessionPaymentsToTransfer.length > 0) {
@@ -2354,7 +2354,7 @@ await updatedBill.populate([
                         
                         // إزالة الدفعات من الفاتورة القديمة
                         bill.sessionPayments = bill.sessionPayments.filter(sp => 
-                            sp.sessionId.toString() !== sessionIdStr
+                            sp.sessionId?.toString() !== sessionIdStr
                         );
                         
                         // طرح المبلغ المدفوع من الفاتورة القديمة
@@ -2738,7 +2738,7 @@ await updatedBill.populate([
                 // نقل الدفعات الجزئية المرتبطة بهذه الجلسة إلى فاتورة الطاولة
                 if (sessionBill.sessionPayments && sessionBill.sessionPayments.length > 0) {
                     const sessionPaymentsToTransfer = sessionBill.sessionPayments.filter(sp => 
-                        sp.sessionId.toString() === sessionIdStr
+                        sp.sessionId?.toString() === sessionIdStr
                     );
                     
                     if (sessionPaymentsToTransfer.length > 0) {
@@ -2748,7 +2748,7 @@ await updatedBill.populate([
                         
                         for (const sessionPayment of sessionPaymentsToTransfer) {
                             const existingPayment = existingTableBill.sessionPayments.find(sp => 
-                                sp.sessionId.toString() === sessionPayment.sessionId.toString()
+                                sp.sessionId?.toString() === sessionPayment.sessionId.toString()
                             );
                             
                             if (!existingPayment) {
@@ -2779,14 +2779,14 @@ await updatedBill.populate([
                 // إزالة الدفعات الجزئية المرتبطة بهذه الجلسة من الفاتورة القديمة
                 if (sessionBill.sessionPayments && sessionBill.sessionPayments.length > 0) {
                     const removedSessionPayments = sessionBill.sessionPayments.filter(sp => 
-                        sp.sessionId.toString() === sessionIdStr
+                        sp.sessionId?.toString() === sessionIdStr
                     );
                     
                     if (removedSessionPayments.length > 0) {
                         Logger.info(`🎮 Removing ${removedSessionPayments.length} session payments from old bill`);
                         
                         sessionBill.sessionPayments = sessionBill.sessionPayments.filter(sp => 
-                            sp.sessionId.toString() !== sessionIdStr
+                            sp.sessionId?.toString() !== sessionIdStr
                         );
                         
                         const removedPaidAmount = removedSessionPayments.reduce((sum, sp) => 
@@ -3189,7 +3189,7 @@ await updatedBill.populate([
                 // نقل الدفعات الجزئية المرتبطة بهذه الجلسة إلى الفاتورة الجديدة
                 if (currentBill.sessionPayments && currentBill.sessionPayments.length > 0) {
                     const sessionPaymentsToTransfer = currentBill.sessionPayments.filter(sp => 
-                        sp.sessionId.toString() === sessionIdStr
+                        sp.sessionId?.toString() === sessionIdStr
                     );
                     
                     if (sessionPaymentsToTransfer.length > 0) {
@@ -3201,7 +3201,7 @@ await updatedBill.populate([
                         for (const sessionPayment of sessionPaymentsToTransfer) {
                             // التحقق من عدم وجود دفعة مكررة لنفس الجلسة
                             const existingPayment = existingNewTableBill.sessionPayments.find(sp => 
-                                sp.sessionId.toString() === sessionPayment.sessionId.toString()
+                                sp.sessionId?.toString() === sessionPayment.sessionId.toString()
                             );
                             
                             if (!existingPayment) {
@@ -3237,7 +3237,7 @@ await updatedBill.populate([
                 // إزالة الدفعات الجزئية المرتبطة بهذه الجلسة من الفاتورة القديمة
                 if (currentBill.sessionPayments && currentBill.sessionPayments.length > 0) {
                     const removedSessionPayments = currentBill.sessionPayments.filter(sp => 
-                        sp.sessionId.toString() === sessionIdStr
+                        sp.sessionId?.toString() === sessionIdStr
                     );
                     
                     if (removedSessionPayments.length > 0) {
@@ -3245,7 +3245,7 @@ await updatedBill.populate([
                         
                         // إزالة الدفعات من الفاتورة القديمة
                         currentBill.sessionPayments = currentBill.sessionPayments.filter(sp => 
-                            sp.sessionId.toString() !== sessionIdStr
+                            sp.sessionId?.toString() !== sessionIdStr
                         );
                         
                         // تقليل المبلغ المدفوع من الفاتورة القديمة
@@ -3321,7 +3321,7 @@ await updatedBill.populate([
                 // نقل الدفعات الجزئية المرتبطة بهذه الجلسة إلى الفاتورة الجديدة
                 if (currentBill.sessionPayments && currentBill.sessionPayments.length > 0) {
                     const sessionPaymentsToTransfer = currentBill.sessionPayments.filter(sp => 
-                        sp.sessionId.toString() === sessionIdStr
+                        sp.sessionId?.toString() === sessionIdStr
                     );
                     
                     if (sessionPaymentsToTransfer.length > 0) {
@@ -3369,7 +3369,7 @@ await updatedBill.populate([
                 // إزالة الدفعات الجزئية المرتبطة بهذه الجلسة من الفاتورة القديمة
                 if (currentBill.sessionPayments && currentBill.sessionPayments.length > 0) {
                     const removedSessionPayments = currentBill.sessionPayments.filter(sp => 
-                        sp.sessionId.toString() === sessionIdStr
+                        sp.sessionId?.toString() === sessionIdStr
                     );
                     
                     if (removedSessionPayments.length > 0) {
@@ -3377,7 +3377,7 @@ await updatedBill.populate([
                         
                         // إزالة الدفعات من الفاتورة القديمة
                         currentBill.sessionPayments = currentBill.sessionPayments.filter(sp => 
-                            sp.sessionId.toString() !== sessionIdStr
+                            sp.sessionId?.toString() !== sessionIdStr
                         );
                         
                         // تقليل المبلغ المدفوع من الفاتورة القديمة
@@ -3554,7 +3554,7 @@ await updatedBill.populate([
                         for (const oldSessionPayment of updatedCurrentBill.sessionPayments) {
                             // البحث عن دفعة مماثلة في الفاتورة المستهدفة (نفس الجلسة)
                             const existingSessionPayment = finalBill.sessionPayments.find(sp => 
-                                sp.sessionId.toString() === oldSessionPayment.sessionId.toString()
+                                sp.sessionId?.toString() === oldSessionPayment.sessionId.toString()
                             );
                             
                             if (existingSessionPayment) {
@@ -4034,14 +4034,18 @@ await updatedBill.populate([
             }
 
             // Check if session is fully paid - prevent editing if paid
+            // session.bill قد تكون مُعبأة (populate) — نستخدم معرفها الصريح
             if (session.bill) {
                 const Bill = mongoose.model('Bill');
-                const bill = await Bill.findById(session.bill);
+                const billIdForCheck = session.bill?._id || session.bill;
+                const bill = mongoose.Types.ObjectId.isValid(String(billIdForCheck))
+                    ? await Bill.findById(billIdForCheck)
+                    : null;
                 
                 if (bill) {
                     // Check if this session is fully paid
                     const sessionPayment = bill.sessionPayments?.find(
-                        sp => sp.sessionId.toString() === session._id.toString()
+                        sp => sp.sessionId?.toString() === session._id.toString()
                     );
                     
                     if (sessionPayment && sessionPayment.remainingAmount === 0) {
@@ -4094,8 +4098,18 @@ await updatedBill.populate([
                 lastPeriod.to = newEndTime;
             }
 
-            // Recalculate cost based on new times using the recalculateCost method
-            const recalculatedCost = await session.recalculateCost();
+            // Recalculate cost based on new times using the recalculateCost method.
+            // جهاز محذوف/مفقود = لا يمكن الحساب — 400 واضح بدل 500 (خصوصًا الجلسات القديمة).
+            let recalculatedCost;
+            try {
+                recalculatedCost = await session.recalculateCost();
+            } catch (costErr) {
+                return res.status(400).json({
+                    success: false,
+                    message: "تعذر إعادة حساب التكلفة: " + (costErr?.message || "بيانات الجهاز غير متوفرة"),
+                    error: costErr?.message || "recalculate failed",
+                });
+            }
             session.totalCost = recalculatedCost;
             session.finalCost = recalculatedCost - (session.discount || 0);
 
@@ -4106,7 +4120,11 @@ await updatedBill.populate([
             // Update the associated bill if it exists — synchronous before emit
             if (session.bill) {
                 try {
-                    const bill = await Bill.findById(session.bill);
+                    const billIdForUpdate = session.bill?._id || session.bill;
+                    if (!mongoose.Types.ObjectId.isValid(String(billIdForUpdate))) {
+                        throw new Error('Invalid bill reference on session');
+                    }
+                    const bill = await Bill.findById(billIdForUpdate);
                     if (bill) {
                         await bill.calculateSubtotal();
                         await bill.save();
@@ -4127,8 +4145,12 @@ await updatedBill.populate([
             // ── Instant emit <100ms before response ──
             emitSessionInstant(req, session, billForEmitTimes);
 
-            // Populate session data
-            await session.populate(["createdBy", "updatedBy", "bill"], "name");
+            // Populate session data — محمي: أي عطب في المراجع القديمة لا يُسقط الطلب
+            try {
+                await session.populate(["createdBy", "updatedBy", "bill"], "name");
+            } catch (popErr) {
+                Logger.error("updateSessionTimes populate fallback (legacy refs):", popErr?.message || popErr);
+            }
 
             // Create notification
             try {
@@ -4153,9 +4175,9 @@ await updatedBill.populate([
             Logger.info(`✓ Session times updated:`, {
                 sessionId: session._id,
                 deviceName: session.deviceName,
-                oldStartTime: oldStartTime.toISOString(),
+                oldStartTime: oldStartTime?.toISOString?.() || '',
                 newStartTime: newStartTime.toISOString(),
-                oldEndTime: oldEndTime?.toISOString(),
+                oldEndTime: oldEndTime?.toISOString?.() || '',
                 newEndTime: newEndTime.toISOString(),
                 newCost: session.finalCost,
                 updatedBy: req.user.name,

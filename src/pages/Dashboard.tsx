@@ -7,6 +7,7 @@ import { useOrganization } from '../context/OrganizationContext';
 import api from '../services/api';
 import { formatCurrency, formatDecimal } from '../utils/formatters';
 import { translateActivityMessage } from '../utils/activityTranslator';
+import { workdayRange } from '../utils/workday';
 
 interface RecentActivity {
   id: string;
@@ -147,10 +148,11 @@ const Dashboard = () => {
   };
 
   const activeSessions = sessions.filter(s => s.status === 'active');
+  // فواتير يوم العمل الحالي (07:00→07:00 بتوقيت المنشأة) — لا منتصف ليل الجهاز
   const todayBills = bills.filter(b => {
-    const today = new Date().toDateString();
-    const billDate = new Date(b.createdAt).toDateString();
-    return billDate === today;
+    const [ws, we] = workdayRange();
+    const t = new Date(b.createdAt).getTime();
+    return t >= ws.valueOf() && t <= we.valueOf();
   });
 
   // تحليل مفصل للطلبات
