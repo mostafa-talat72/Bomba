@@ -55,6 +55,9 @@ import { getOccupiedTablesCount, getOccupiedTablesNames } from '../utils/occupie
 import { useTabs, isTabablePath, normalizeTabPath } from '../context/TabsContext';
 import protectedRoutes from './ProtectedRoutes';
 import DesktopTabBar from './DesktopTabBar';
+import DesktopDeliveryCallListener from './DesktopDeliveryCallListener';
+import DesktopRingingCard from './DesktopRingingCard';
+import DesktopExitBackup from './DesktopExitBackup';
 
 // عرف نوع read بشكل صحيح
 interface NotificationRead {
@@ -378,6 +381,9 @@ const Layout = () => {
 
   return (
     <div className="flex flex-col h-screen bg-gray-50 dark:bg-gray-900 relative overflow-hidden container-responsive">
+      <DesktopDeliveryCallListener />
+      <DesktopRingingCard />
+      <DesktopExitBackup />
       {/* شريط التبويبات — أعلى التطبيق وفوق كل النوافذ المنبثقة */}
       {tabCtx.tabsOn && (
         <div className="relative z-[2000] flex-shrink-0">

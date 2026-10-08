@@ -25,7 +25,15 @@ function isPrivateLanHostname(hostname: string): boolean {
   );
 }
 
+// منصة أصلية (Capacitor): أصل الصفحة http://localhost لكنه الهاتف نفسه —
+// ليس سيرفرًا! يجب تجاهل origin تمامًا واستخدام عنوان الاقتران المحفوظ.
+const isNativePlatform =
+  typeof window !== 'undefined' &&
+  typeof (window as any)?.Capacitor?.getPlatform === 'function' &&
+  (window as any).Capacitor.getPlatform() !== 'web';
+
 const servedFromLocalHost =
+  !isNativePlatform &&
   typeof window !== 'undefined' &&
   window.location.protocol.startsWith('http') &&
   (LOCAL_HOSTNAMES.has(window.location.hostname) || isPrivateLanHostname(window.location.hostname));
@@ -43,3 +51,6 @@ export const API_BASE_URL =
   (isDesktopApp || servedFromLocalHost)
     ? window.location.origin
     : getServerUrlOverride() || import.meta.env.VITE_API_URL || 'http://localhost:5000';
+
+// كشف المنصة الأصلية للمقارنة في الوحدات الأخرى (تجنب استيراد دائري).
+export const isNativePlatformApp = isNativePlatform;

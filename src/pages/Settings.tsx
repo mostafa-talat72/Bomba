@@ -18,6 +18,8 @@ import SerialCipherEditor from '../components/SerialCipherEditor';
 import { PayrollPermissionsSection } from '../components/PayrollPermissionsSection';
 import PrinterSettingsForm from '../components/settings/PrinterSettingsForm';
 import UserNotificationPrefsForm from '../components/UserNotificationPrefsForm';
+import CallDeliveryToggle from '../mobile/CallDeliveryToggle';
+import CallTargetSelect from '../mobile/CallTargetSelect';
 import MobileConnectCard from '../components/MobileConnectCard';
 import ConnectedDevicesCard from '../components/ConnectedDevicesCard';
 import { WORLD_TIMEZONES } from '../../shared/timezones';
@@ -3387,6 +3389,8 @@ printSettings: {
                           {myNotifSaving ? <span>{t('common.saving')}</span> : <span>{t('notifPrefs.save')}</span>}
                         </button>
                       </div>
+                      <CallTargetSelect />
+                      <CallDeliveryToggle userId={String((user as any)?._id || (user as any)?.id || '')} />
                     </div>
                   )}
                 </div>

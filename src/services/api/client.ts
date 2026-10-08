@@ -92,11 +92,14 @@ class ApiClient {
             return this.request<T>(endpoint, options, retryOn401, false);
           }
           let data;
+          // قراءة واحدة فقط: النص يُستهلك من أول قراءة، والـ clone بعده فارغ دائمًا
+          const rawText = await response.text().catch(() => '');
           try {
-            const text = await response.text();
-            data = text ? JSON.parse(text) : {};
+            data = rawText ? JSON.parse(rawText) : {};
           } catch {
-            return { success: false, message: 'خطأ في تحليل البيانات المستلمة من الخادم' };
+            // تشخيص: الحالة + طول الرد + بدايته — تحدد هل HTML/فارغ/مشفر/مقطوع
+            const head = String(rawText || '').slice(0, 120);
+            return { success: false, message: `خطأ في تحليل البيانات المستلمة من الخادم [${response.status}] طول=${(rawText || '').length} ${head}` };
           }
           if (!response.ok) {
             if (endpoint === '/auth/login' && response.status === 401) {
@@ -202,13 +205,14 @@ class ApiClient {
       }
 
       let data;
+      const rawText = await response.text().catch(() => '');
       try {
-        const text = await response.text();
-        data = text ? JSON.parse(text) : {};
+        data = rawText ? JSON.parse(rawText) : {};
       } catch (jsonError) {
+        const head = String(rawText || '').slice(0, 120);
         return {
           success: false,
-          message: 'خطأ في تحليل البيانات المستلمة من الخادم'
+          message: `خطأ في تحليل البيانات المستلمة من الخادم [${response.status}] طول=${(rawText || '').length} ${head}`
         };
       }
 

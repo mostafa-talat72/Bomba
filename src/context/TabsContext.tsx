@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { isDesktopApp } from '../utils/apiBase';
 
-/** الحد الأقصى للتبويبات — قرار المستخدم */
-export const MAX_TABS = 10;
+/** عتبة التبويبات الكثيرة — بلا حد أقصى (قرار المستخدم)؛ فوقها تنبيه احترافي فقط */
+export const TABS_WARN_AT = 7;
 
 export interface DeskTab {
   id: number;
@@ -205,9 +205,17 @@ export const TabsProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
     const prev = tabsRef.current;
-    if (prev.length >= MAX_TABS) {
-      try { toast.warn(t('tabs.maxReached', 'الحد الأقصى 10 تبويبات مفتوحة')); } catch {}
-      return;
+    // بلا حد أقصى — عند تجاوز العتبة تنبيه احترافي (عند العبور ثم كل 5 تبويبات) بلا إزعاج متكرر
+    const n = prev.length + 1;
+    if (n === TABS_WARN_AT + 1 || (n > TABS_WARN_AT + 1 && (n - TABS_WARN_AT - 1) % 5 === 0)) {
+      try {
+        toast.info(
+          t('tabs.manyTabs', {
+            count: n,
+            defaultValue: `لديك {{count}} تبويبات مفتوحة — ننصح بإغلاق التبويبات غير المستخدمة للحفاظ على سرعة النظام وسلاسة العمل`,
+          })
+        );
+      } catch {}
     }
     // مسموح بتكرار نفس الصفحة في أكثر من تبويب — لا دمج
     const nt = { id: ++idRef.current, path };

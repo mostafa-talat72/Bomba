@@ -637,6 +637,19 @@ const corsOptions = {
     exposedHeaders: ["Content-Range", "X-Total-Count"],
 };
 
+// Private Network Access (Chrome 130+ / WebView الحديث):
+// صفحة http://localhost داخل التطبيق تطلب IP خاص (192.168.x) فيُطلب preflight
+// يحمل Access-Control-Request-Private-Network — بدونه تُحجب الاستجابة.
+// نضيف السماح قبل cors ليبقى على رد preflight والردود الفعلية معًا.
+app.use((req, res, next) => {
+    try {
+        if (req.headers["access-control-request-private-network"]) {
+            res.setHeader("Access-Control-Allow-Private-Network", "true");
+        }
+    } catch {}
+    next();
+});
+
 // تطبيق إعدادات CORS
 app.use(cors(corsOptions));
 
@@ -658,6 +671,9 @@ const desktopMode = !!process.env.DESKTOP_DIST_PATH;
 app.use(
     helmet({
         crossOriginEmbedderPolicy: false,
+        // التطبيق الأصلي يتصل من http://localhost إلى IP الشبكة — cross-origin شرعي
+        // (الأمان عبر JWT/الأجهزة لا عبر CORP)؛ بدونه تُحجب كل استجابات :5000 داخل التطبيق
+        crossOriginResourcePolicy: false,
         contentSecurityPolicy: {
             directives: {
                 defaultSrc: ["'self'"],
@@ -706,7 +722,8 @@ app.get("/api/lan/health", (req, res) => {
 app.get("/api/lan/status", (req, res) => {
     try {
         const s = global.lanSyncService ? global.lanSyncService.getStatus() : { enabled: !!syncConfig.lanSync?.enabled };
-        res.json({ success: true, ...s });
+        // بورت الباكند المباشر (التطبيق يحتاجه؛ واجهة :3000 مجرد وكيل لـ /api)
+        res.json({ success: true, ...s, apiPort: Number(process.env.PORT || 5000) });
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
     }

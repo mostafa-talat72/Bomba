@@ -14,6 +14,8 @@ import {
     updateMyPrintSettings,
     getMyNotificationSettings,
     updateMyNotificationSettings,
+    getMyCallSettings,
+    updateMyCallSettings,
     getUserNotificationSettings,
     updateUserNotificationSettings,
 } from "../controllers/userController.js";
@@ -35,6 +37,9 @@ router.put("/me/print-settings", updateMyPrintSettings);
 // Own notification settings (no special permissions needed; must be before /:id routes)
 router.get("/me/notification-settings", getMyNotificationSettings);
 router.put("/me/notification-settings", updateMyNotificationSettings);
+// Own call-delivery target (phone vs desktop — mutually exclusive by design)
+router.get("/me/call-settings", getMyCallSettings);
+router.put("/me/call-settings", updateMyCallSettings);
 // Per-user notification settings (admin / users permission, same organization)
 router.get("/:id/notification-settings", getUserNotificationSettings);
 router.put("/:id/notification-settings", updateUserNotificationSettings);

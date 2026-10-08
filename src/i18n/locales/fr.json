@@ -1,6 +1,7 @@
 {
   "tabs": {
-    "maxReached": "Maximum 10 onglets ouverts"
+    "maxReached": "Maximum 10 onglets ouverts",
+    "manyTabs": "Vous avez {{count}} onglets ouverts — nous vous recommandons de fermer les onglets inutilisés pour garder le système rapide et fluide"
   },
   "common": {
     "save": "sauvegarder",
@@ -4648,6 +4649,29 @@
     },
     "common": {
       "mobile": "mobile"
+    },
+    "mobile": {
+      "pair": {
+        "title": "Associer le téléphone à l'appareil principal",
+        "desc": "Scannez le code-barres depuis l'écran principal",
+        "scan": "Scanner le code",
+        "or": "ou",
+        "save": "Enregistrer et connecter",
+        "invalid": "URL invalide — ex. http://192.168.1.50:5000",
+        "scanFailed": "Échec du scan — saisissez l'adresse manuellement"
+      },
+      "callDelivery": {
+        "section": "Appels livraison (application mobile uniquement)",
+        "toggle": "Proposer une livraison à l'appel entrant",
+        "hint": "Quand le téléphone sonne et que l'application est ouverte, la création d'une livraison avec le numéro est proposée — vous complétez le reste.",
+        "title": "Appel entrant 📞",
+        "searching": "Recherche des données de l'appelant...",
+        "knownCustomer": "Client enregistré",
+        "unknownCustomer": "Nouveau numéro — sera créé comme nouveau client",
+        "ask": "Créer une nouvelle livraison avec ce numéro ?",
+        "create": "Créer livraison",
+        "ignore": "Ignorer"
+      }
     },
     "cost": {
       "added": "Dépense ajoutée",

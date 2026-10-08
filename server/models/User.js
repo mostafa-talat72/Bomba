@@ -270,6 +270,12 @@ const userSchema = new mongoose.Schema(
             },
             // إعدادات الإشعارات لكل مستخدم (تتبعه على أي جهاز؛ الغائب = مفعّل).
             // smartAlerts: استقبال التنبيهات الذكية (طاولة خاملة) — إيقافها شخصي.
+            // callDeliveryTarget: أين يُنشأ دليفري المكالمة — phone (الهاتف) أو desktop (تاب جديد على الرئيسي).
+            callDeliveryTarget: {
+                type: String,
+                enum: ["phone", "desktop"],
+                default: "phone",
+            },
             notifications: {
                 smartAlerts: { type: Boolean, default: true },
                 toastKinds: {

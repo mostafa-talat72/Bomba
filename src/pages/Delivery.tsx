@@ -314,90 +314,6 @@ const Delivery = () => {
   const [deliveryStatus, setDeliveryStatus] = useState<'all' | 'preparing' | 'out_for_delivery' | 'delivered'>('all');
   const deliveryStatusRef = useRef(deliveryStatus);
   deliveryStatusRef.current = deliveryStatus;
-  const [showForm, setShowForm] = useState(false);
-  const [draft, setDraft] = useState({ customerName: '', phone: '', address: '', deliveryFee: '', zone: '' });
-  const [zones, setZones] = useState<Array<{ _id?: string; name: string; fee: number }>>([]);
-  const [newZone, setNewZone] = useState({ name: '', fee: '' });
-  const [lockedZone, setLockedZone] = useState('');
-  const [editingZone, setEditingZone] = useState<any>(null);
-  // سجل عملاء موحد (السيرفر) + محلي — نتائج مختلطة بالترتيب، مفتاح واحد للرقم.
-  const [serverCustHits, setServerCustHits] = useState<DeviceCustomer[]>([]);
-  useEffect(() => {
-    const phoneQ = draft.phone.trim();
-    const nameQ = draft.customerName.trim();
-    const hasPhone = phoneQ.replace(/\D/g, '').length >= 2;
-    const hasName = nameQ.length >= 2;
-    if (!hasPhone && !hasName) {
-      setServerCustHits([]);
-      return;
-    }
-    // نسأل السيرفر بهاتف أو اسم — كل واحد على حدة ثم ندمج (السيرفر يبحث بنفس السلسلة في الاسم/العنوان/الرقم).
-    const q = hasPhone ? phoneQ : nameQ;
-    const ctrl = new AbortController();
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch(`${API_BASE_URL}/api/delivery-customers/search?q=${encodeURIComponent(q)}`, {
-          headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
-          signal: ctrl.signal,
-        });
-        const j: any = await res.json().catch(() => null);
-        if (j?.success && Array.isArray(j.data)) {
-          setServerCustHits(
-            j.data.map((d: any) => ({
-              name: d.customerName || '',
-              phone: d.phone || '',
-              address: d.address || '',
-              count: d.orderCount || 1,
-              lastUsed: d.updatedAt ? new Date(d.updatedAt).getTime() : Date.now(),
-            }))
-          );
-        }
-      } catch {}
-      // إن كان هناك هاتف واسم معاً، اسأل بالثاني أيضاً وادمج (يغطي بحث الاسم عند كتابة الهاتف).
-      if (hasPhone && hasName) {
-        try {
-          const res2 = await fetch(`${API_BASE_URL}/api/delivery-customers/search?q=${encodeURIComponent(nameQ)}`, {
-            headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
-          });
-          const j2: any = await res2.json().catch(() => null);
-          if (j2?.success && Array.isArray(j2.data)) {
-            setServerCustHits((prev) => {
-              const seen = new Set(prev.map((c) => String(c.phone).replace(/\D/g, '')));
-              const extra = j2.data
-                .map((d: any) => ({
-                  name: d.customerName || '',
-                  phone: d.phone || '',
-                  address: d.address || '',
-                  count: d.orderCount || 1,
-                  lastUsed: d.updatedAt ? new Date(d.updatedAt).getTime() : Date.now(),
-                }))
-                .filter((c: any) => !seen.has(String(c.phone).replace(/\D/g, '')));
-              return [...prev, ...extra];
-            });
-          }
-        } catch {}
-      }
-    }, 320);
-    return () => {
-      clearTimeout(timer);
-      ctrl.abort();
-    };
-  }, [draft.phone, draft.customerName]);
-  // مناطق مشتركة من السيرفر (كل الأجهزة) — محلي كاحتياطي عند انقطاعه
-  const fetchZones = async () => {
-    try {
-      const res: any = await (api as any).getDeliveryZones();
-      if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
-        setZones(res.data);
-        try { localStorage.setItem('deliveryZones', JSON.stringify(res.data)); } catch {}
-        return;
-      }
-    } catch {}
-    setZones(loadZonesLocal());
-  };
-  useEffect(() => {
-    fetchZones();
-  }, []);
   // تحديث لحظي لمناطق التوصيل عند تعديلها من أي جهاز (LAN/Atlas)
   const zonesSocketRef = useRef<Socket | null>(null);
   useEffect(() => {
@@ -410,11 +326,6 @@ const Delivery = () => {
         reconnection: true,
       });
       zonesSocketRef.current = socket;
-      const onZonesChanged = () => { fetchZones(); };
-      socket.on('delivery-zones-changed', onZonesChanged);
-      socket.on('lan:remote-change', (evt: any) => {
-        if (evt?.collection === 'deliveryzones') fetchZones();
-      });
       // ── دمج فواتير الدليفري لحظياً (إنشاء/تحديث/حذف) دون إعادة الصفحات ──
       const feedMatches = (b: any) => {
         if (!b || (b.fulfillmentType || 'dine_in') !== 'delivery') return false;
@@ -464,8 +375,6 @@ const Delivery = () => {
       socket.on('bill-update', onBillUpdate);
       return () => {
         try {
-          socket.off('delivery-zones-changed', onZonesChanged);
-          socket.off('lan:remote-change');
           socket.off('bill:created', onCreated);
           socket.off('bill:updated', onUpdated);
           socket.off('bill:deleted', onDeleted);
@@ -571,7 +480,7 @@ const Delivery = () => {
   userRef.current = user;
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'n' && !e.ctrlKey && !(e.target as HTMLElement)?.matches('input,textarea,select')) { e.preventDefault(); if (canCreateDelivery(userRef.current)) setShowForm(true); }
+      if (e.key.toLowerCase() === 'n' && !e.ctrlKey && !(e.target as HTMLElement)?.matches('input,textarea,select')) { e.preventDefault(); openDirectBill(); }
       if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !(e.target as HTMLElement)?.matches('input,textarea,select')) { e.preventDefault(); document.querySelector<HTMLInputElement>('#delivery-search')?.focus(); }
     };
     window.addEventListener('keydown', h);
@@ -623,238 +532,29 @@ const Delivery = () => {
     return { avgPrep: ap !== null ? Math.round(ap) : null, avgDel: ad !== null ? Math.round(ad) : null, onTime, n: done.length };
   }, [list]);
 
-  const saveZonesLocal = (z: Array<{ name: string; fee: number }>) => { try { localStorage.setItem('deliveryZones', JSON.stringify(z)); } catch {} };
-  const addZone = async () => {
-    if (!newZone.name.trim()) return;
-    const fee = Number(newZone.fee) || 0;
-    const wasEditing: any = editingZone;
-    if (wasEditing) {
-      if (!wasEditing._id) {
-        const z = zones.map(zz => (zz.name === wasEditing.name ? { name: newZone.name.trim(), fee } : zz));
-        setZones(z); saveZonesLocal(z);
-        setNewZone({ name: '', fee: '' }); setEditingZone(null);
-        return;
-      }
-      try {
-        const res: any = await (api as any).updateDeliveryZone(wasEditing._id, { name: newZone.name.trim(), fee });
-        if (res?.success && res.data) {
-          setZones(prev => prev.map(zz => ((zz._id || zz.name) === (wasEditing._id || wasEditing.name) ? res.data : zz)).sort((a, b) => a.name.localeCompare(b.name, 'ar')));
-        } else {
-          const z = zones.map(zz => ((zz._id || zz.name) === (wasEditing._id || wasEditing.name) ? { ...zz, name: newZone.name.trim(), fee } : zz));
-          setZones(z); saveZonesLocal(z);
-        }
-      } catch {
-        const z = zones.map(zz => ((zz._id || zz.name) === (wasEditing._id || wasEditing.name) ? { ...zz, name: newZone.name.trim(), fee } : zz));
-        setZones(z); saveZonesLocal(z);
-      }
-      setNewZone({ name: '', fee: '' });
-      setEditingZone(null);
+  // إنشاء مباشر داخل الطلب: فاتورة مسودة محلية تُفتح في نافذة الأصناف فورًا
+  // (بلا نافذة وسيطة — بيانات العميل تُكتب/تُعدل داخل النافذة، والبحث التلقائي فيها).
+  // الفاتورة على السيرفر تُنشأ عند أول حفظ داخل النافذة (نفس التصميم السابق).
+  const openDirectBill = (nc?: { phone?: string; customerName?: string; address?: string }) => {
+    if (!canCreateDelivery(userRef.current)) {
+      palert(t('common.permissionDenied'));
       return;
     }
-    try {
-      const res: any = await (api as any).createDeliveryZone({ name: newZone.name.trim(), fee });
-      if (res?.success && res.data) { setZones(prev => [...prev, res.data].sort((a, b) => a.name.localeCompare(b.name, 'ar'))); }
-      else { const z = [...zones, { name: newZone.name.trim(), fee }]; setZones(z); saveZonesLocal(z); }
-    } catch { const z = [...zones, { name: newZone.name.trim(), fee }]; setZones(z); saveZonesLocal(z); }
-    setNewZone({ name: '', fee: '' });
-    setEditingZone(null);
-  };
-  const removeZone = async (z: any) => {
-    setZones(prev => prev.filter(zz => (zz._id || zz.name) !== (z._id || z.name)));
-    try { if (z._id) await (api as any).deleteDeliveryZone(z._id); else saveZonesLocal(zones.filter(zz => zz.name !== z.name)); }
-    catch { saveZonesLocal(zones.filter(zz => zz.name !== z.name)); }
-  };
-  const startEditZone = (z: any) => { setEditingZone(z); setNewZone({ name: z.name || '', fee: String(z.fee ?? '') }); };
-  const cancelEditZone = () => { setEditingZone(null); setNewZone({ name: '', fee: '' }); };
-  // Zone prefix locked inside the address field (visible, not editable)
-  const ZONE_SEP = ' - ';
-  const stripZonePrefix = (addr: string, zone: string) => {
-    if (!zone) return addr;
-    const p = zone + ZONE_SEP;
-    if (addr.startsWith(p)) return addr.slice(p.length);
-    if (addr.startsWith(zone)) return addr.slice(zone.length).replace(/^[\s\-:]+/, '');
-    return addr;
-  };
-  // تجريد أي بادئة منطقة معروفة (وليس الحالية فقط) — يمنع "منطقة - منطقة - عنوان".
-  const stripAnyZonePrefix = (addr: string): string => {
-    let out = String(addr || '');
-    const names = [lockedZone, ...zones.map(z => z.name)].filter(Boolean).sort((a, b) => b.length - a.length);
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const zn of names) {
-        const p = zn + ZONE_SEP;
-        if (out.startsWith(p)) { out = out.slice(p.length); changed = true; break; }
-        if (out === zn) { out = ''; changed = true; break; }
-        if (out.startsWith(zn) && /^[\s\-:]/.test(out.slice(zn.length))) {
-          out = out.slice(zn.length).replace(/^[\s\-:]+/, '');
-          changed = true;
-          break;
-        }
-      }
-    }
-    return out;
-  };
-  const applyAddressLocked = (remainder: string) => {
-    setDraft((d) => {
-      const full = (lockedZone ? lockedZone + ZONE_SEP : '') + remainder;
-      const z = zones.find((zz) => zz.name && full.includes(zz.name));
-      const curFee = d.deliveryFee;
-      const isAuto = !curFee || zones.some((zz) => String(zz.fee) === curFee);
-      return { ...d, address: full, deliveryFee: z && isAuto ? String(z.fee) : d.deliveryFee, zone: z ? z.name : d.zone };
-    });
-  };
-  const selectZone = (zoneName: string) => {
-    const z = zones.find((zz) => zz.name === zoneName);
-    setDraft((d) => {
-      const remainder = stripAnyZonePrefix(d.address);
-      return { ...d, zone: zoneName, address: (zoneName ? zoneName + ZONE_SEP : '') + remainder, deliveryFee: z ? String(z.fee) : d.deliveryFee };
-    });
-    setLockedZone(zoneName);
-  };
-
-  // تعبئة تلقائية من سجل العميل بمجرد كتابة الهاتف (مطابقة قياسية عبر صيغ الدولة)
-  const knownCustomer = useMemo(() => {
-    const digits = digitsOf(draft.phone);
-    if (digits.length < 7) return null;
-    const qc = canonicalPhone(digits);
-    const hist = list.filter((b: any) => canonicalPhone(String(b.deliveryInfo?.phone || b.customerPhone || '')) === qc);
-    if (!hist.length) return null;
-    const last = hist.sort((a: any, b: any) => +new Date(b.createdAt) - +new Date(a.createdAt))[0];
-    return { count: hist.length, name: last.deliveryInfo?.customerName || last.customerName || '', address: last.deliveryInfo?.address || '', fee: last.deliveryInfo?.deliveryFee || 0 };
-  }, [draft.phone, list]);
-  const fillKnown = () => {
-    if (!knownCustomer) return;
-    autoFillRef.current = { phone: digitsOf(draft.phone), name: knownCustomer.name || '', address: knownCustomer.address || '', fee: String(knownCustomer.fee || '') };
-    setDraft(d => {
-      const remainder = stripZonePrefix(d.address, lockedZone);
-      const incoming = lockedZone ? stripAnyZonePrefix(knownCustomer.address || '') : (knownCustomer.address || '');
-      const fullKnown = (lockedZone ? lockedZone + ZONE_SEP : '') + incoming;
-      return { ...d, customerName: d.customerName || knownCustomer.name, address: remainder ? d.address : fullKnown, deliveryFee: d.deliveryFee || String(knownCustomer.fee || '') };
-    });
-  };
-
-  // القائمة الموحدة المرتبة (الأقرب أولاً): سجل الفواتير + السيرفر + المحلي مدمجة بالرقم.
-  // تُستخدم للعرض وللملء معًا — والملء يأخذ أولها دائمًا عند أي تغيير في الرقم.
-  type SugCustomer = { phone: string; name: string; address: string; fee: string; count: number; lastUsed: number };
-  const buildSuggestions = (q: string, qn: string, includeExact: boolean): SugCustomer[] => {
-    if (q.length < 2 && qn.length < 2) return [];
-    const map = new Map<string, SugCustomer>();
-    // سجل الفواتير: الأحدث يحدد الاسم/العنوان/الرسوم، والعدد = عدد الفواتير.
-    for (const b of (list || [])) {
-      const cp = digitsOf((b as any)?.deliveryInfo?.phone || (b as any)?.customerPhone);
-      if (!cp) continue;
-      const bt = +new Date((b as any)?.createdAt || 0);
-      const r = map.get(cp) || { phone: cp, name: '', address: '', fee: '', count: 0, lastUsed: 0 };
-      r.count += 1;
-      if (bt >= r.lastUsed) {
-        r.lastUsed = bt;
-        r.name = String((b as any)?.deliveryInfo?.customerName || (b as any)?.customerName || '');
-        r.address = String((b as any)?.deliveryInfo?.address || '');
-        const bf = (b as any)?.deliveryInfo?.deliveryFee;
-        if (bf !== undefined && bf !== null && bf !== '') r.fee = String(bf);
-      }
-      map.set(cp, r);
-    }
-    // السجل الموحد (السيرفر): الاسم/العنوان المنقحان أسبقية، والرسوم من الفواتير.
-    for (const c of serverCustHits) {
-      const key = digitsOf((c as any).phone);
-      if (!key) continue;
-      const r = map.get(key) || { phone: key, name: '', address: '', fee: '', count: 0, lastUsed: 0 };
-      if ((c as any).name) r.name = String((c as any).name);
-      if ((c as any).address) r.address = String((c as any).address);
-      r.count = Math.max(r.count, Number((c as any).count) || 0);
-      r.lastUsed = Math.max(r.lastUsed, Number((c as any).lastUsed) || 0);
-      map.set(key, r);
-    }
-    // المحلي: يكمل الناقص فقط.
-    for (const c of loadDeviceCustomers()) {
-      const key = digitsOf(c.phone);
-      if (!key) continue;
-      const r = map.get(key) || { phone: key, name: '', address: '', fee: '', count: 0, lastUsed: 0 };
-      if (!r.name && c.name) r.name = c.name;
-      if (!r.address && (c as any).address) r.address = String((c as any).address);
-      r.count = Math.max(r.count, c.count || 0);
-      r.lastUsed = Math.max(r.lastUsed, c.lastUsed || 0);
-      map.set(key, r);
-    }
-    const out: Array<SugCustomer & { score: number }> = [];
-    for (const r of map.values()) {
-      // أثناء كتابة الرقم: المطابقة بالرقم فقط (اسم قديم في الحقل لا يلوث النتائج).
-      // البحث بالاسم يعمل فقط عند عدم وجود أرقام مكتوبة.
-      const sc = q.length >= 2 ? scorePhoneVariants(r.phone, q) : null;
-      const isExact = sc === -1000;
-      const okPhone = sc !== null && (includeExact || !isExact);
-      const okName = q.length < 2 && qn.length >= 2 && r.name.includes(qn);
-      if (!okPhone && !okName) continue;
-      out.push({ ...r, score: sc !== null ? sc : 1000 });
-    }
-    out.sort((a, b) => a.score - b.score || b.count - a.count || b.lastUsed - a.lastUsed);
-    return out;
-  };
-
-  const suggestions = useMemo(() => {
-    const q = digitsOf(draft.phone);
-    const qn = draft.customerName.trim();
-    return buildSuggestions(q, qn, false).slice(0, 12);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft.phone, draft.customerName, serverCustHits, (list || []).length]);
-
-  // آخر تعبئة تلقائية — الحقول المكتوبة يدويًا (تختلف عنها) لا تُمس.
-  const autoFillRef = useRef<{ phone: string; name: string; address: string; fee: string } | null>(null);
-  // قائمة الاقتراحات لا تظهر إلا وحقل الهاتف مركّز.
-  const [phoneFocused, setPhoneFocused] = useState(false);
-
-  const handlePhoneChange = (v: string) => {
-    const q = digitsOf(v);
-    setDraft((d) => {
-      const next = { ...d, phone: v };
-      if (q.length < 4) { autoFillRef.current = null; return next; }
-      // دائمًا الأول من القائمة المرتبة نفسها المعروضة للمستخدم.
-      const best = buildSuggestions(q, '', true)[0];
-      if (!best) return next;
-      const prev = autoFillRef.current;
-      if (!next.customerName.trim() || (!!prev && next.customerName === prev.name)) next.customerName = best.name || next.customerName;
-      if (!String(next.deliveryFee || '').trim() || (!!prev && String(next.deliveryFee) === prev.fee)) next.deliveryFee = best.fee || next.deliveryFee;
-      // العنوان: المكتوب يدويًا يُحفظ، والمعبأ تلقائيًا يتبع أفضل تطابق — بلا تكرار بادئة أبدًا.
-      const remainder = stripZonePrefix(next.address, lockedZone);
-      const incoming = lockedZone ? stripAnyZonePrefix(best.address || '') : (best.address || '');
-      const prevRaw = prev ? stripAnyZonePrefix(prev.address || '') : null;
-      if (!remainder.trim() || (prevRaw !== null && remainder === prevRaw)) {
-        next.address = (lockedZone ? lockedZone + ZONE_SEP : '') + incoming;
-      }
-      autoFillRef.current = { phone: best.phone, name: best.name, address: best.address, fee: best.fee };
-      return next;
-    });
-  };
-
-  // إنشاء سريع: Enter في أي حقل = مسودة محلية + فتح الأصناف مباشرة
-  const submitOnEnter = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      handleCreate();
-    }
-  };
-
-  // Address fee auto-match now handled inside applyAddressLocked above
-
-  const handleCreate = () => {
-    const remainder = stripZonePrefix(draft.address, lockedZone);
-    if (!draft.phone.trim() || (!remainder.trim() && !lockedZone && !draft.zone)) { palert(t('delivery.notifications.phoneAddressRequired')); return; }
-    const addr = draft.address.trim() || ((lockedZone || draft.zone) ? (lockedZone || draft.zone) + ZONE_SEP : '');
-    const custName = draft.customerName.trim() || t('delivery.defaults.customerName');
-    // Local draft only — the server bill is created at first save inside the items window.
     const draftId = `draft-${Date.now()}`;
-    setShowForm(false);
     setBillToEdit({
       __isDraft: true,
       _id: draftId,
       id: draftId,
       fulfillmentType: 'delivery',
       billType: 'cafe',
-      customerName: custName,
-      customerPhone: draft.phone.trim(),
-      deliveryInfo: { phone: draft.phone.trim(), address: addr, customerName: custName, deliveryFee: Number(draft.deliveryFee) || 0 },
+      customerName: String(nc?.customerName || ''),
+      customerPhone: String(nc?.phone || ''),
+      deliveryInfo: {
+        phone: String(nc?.phone || ''),
+        address: String(nc?.address || ''),
+        customerName: String(nc?.customerName || ''),
+        deliveryFee: 0,
+      },
       orders: [],
       subtotal: 0,
       total: 0,
@@ -863,10 +563,6 @@ const Delivery = () => {
       remaining: 0,
       status: 'draft',
     } as any);
-    setDraft({ customerName: '', phone: '', address: '', deliveryFee: '', zone: '' });
-    setLockedZone('');
-    setEditingZone(null);
-    setNewZone({ name: '', fee: '' });
   };
 
   // كاتب صامت لحالة التوصيل (ختم تلقائي في الخلفية — بلا أزرار يدوية)
@@ -1036,10 +732,37 @@ const Delivery = () => {
   };
 
   // فتح إدارة الدفع من إشعار "عرض الطلب" — تُجلب الفاتورة (مدفوعة غالبًا) ثم تُفتح
+  // + فتح إنشاء دليفري من مكالمة واردة (تطبيق الهاتف) برقم/بيانات المتصل
   const location = useLocation();
   const navigate = useNavigate();
   useEffect(() => {
     const st = (location.state as any) || {};
+    // تاب جديد من مكالمة هاتف (ديسكتوب): بيانات معلقة عبر التخزين — تُفتح في الطلب مباشرة
+    try {
+      const pend = localStorage.getItem('mte.pendingDeliveryTab');
+      if (pend) {
+        localStorage.removeItem('mte.pendingDeliveryTab');
+        const pd = JSON.parse(pend);
+        if (pd && pd.phone) {
+          openDirectBill({
+            phone: String(pd.phone || ''),
+            customerName: String(pd.customerName || ''),
+            address: String(pd.address || ''),
+          });
+        }
+      }
+    } catch {}
+    if (st?.newDeliveryCall) {
+      const nc = st.newDeliveryCall as any;
+      navigate(location.pathname, { replace: true, state: {} });
+      try {
+        openDirectBill({
+          phone: String(nc?.phone || ''),
+          customerName: String(nc?.customerName || ''),
+          address: String(nc?.address || ''),
+        });
+      } catch {}
+    }
     if (st?.openPaymentForBill) {
       const bid = String(st.openPaymentForBill);
       navigate(location.pathname, { replace: true, state: {} });
@@ -1129,7 +852,7 @@ const Delivery = () => {
               {t('delivery.header.autoPrint')}
             </label>
             {canCreateDelivery(user) && (
-              <button onClick={() => setShowForm(true)} className="flex-1 sm:flex-none px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl font-bold shadow flex items-center justify-center gap-2">
+              <button onClick={() => openDirectBill()} className="flex-1 sm:flex-none px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl font-bold shadow flex items-center justify-center gap-2">
                 <Plus className="h-4 w-4" /> {t('delivery.newOrder')}
               </button>
             )}
@@ -1380,93 +1103,6 @@ const Delivery = () => {
               ))}
             </div>
             <button onClick={() => setLoyal(null)} className="mt-4 w-full py-2 bg-gray-100 dark:bg-gray-700 rounded-xl font-bold">{t('delivery.loyalty.close')}</button>
-          </div>
-        </div>
-      )}
-
-      {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" onClick={() => setShowForm(false)}>
-          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-5 sm:p-8 w-full max-w-5xl max-h-[92vh] overflow-y-auto border border-gray-100 dark:border-gray-700" onClick={e => e.stopPropagation()}>
-            <h3 className="text-2xl font-extrabold mb-4 text-gray-900 dark:text-white flex items-center gap-2">{t('delivery.form.title')}</h3>
-            <div className="grid gap-4 lg:grid-cols-5">
-              <div className="space-y-3 sm:col-span-3">
-              <input type="text" placeholder={t('delivery.form.customerNamePlaceholder')} value={draft.customerName} onChange={e => setDraft({ ...draft, customerName: e.target.value })} onKeyDown={submitOnEnter} className="w-full px-4 py-2.5 border border-gray-200 dark:border-gray-600 rounded-xl bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 outline-none" />
-              <input type="text" inputMode="tel" autoFocus placeholder={t('delivery.form.phonePlaceholder')} value={draft.phone} onChange={e => handlePhoneChange(e.target.value)} onFocus={() => setPhoneFocused(true)} onBlur={() => setTimeout(() => setPhoneFocused(false), 150)} onKeyDown={submitOnEnter} className="w-full px-4 py-3 text-[15px] border border-gray-200 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 outline-none" />
-              {(() => {
-                if (!phoneFocused) return null;
-                const matches = suggestions;
-                if (matches.length === 0) return null;
-                return (
-                  <div className="rounded-xl border border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-900/20 overflow-hidden">
-                    <div className="max-h-60 overflow-y-auto">
-                    {matches.map((c) => (
-                      <button
-                        key={c.phone}
-                        type="button"
-                        onClick={() => { autoFillRef.current = { phone: digitsOf(c.phone), name: c.name || '', address: c.address || '', fee: c.fee || '' }; setDraft((d) => { const remainder = stripZonePrefix(d.address, lockedZone); const incoming = lockedZone ? stripAnyZonePrefix(c.address || '') : (c.address || ''); return { ...d, customerName: d.customerName || c.name, phone: c.phone, address: remainder ? d.address : ((lockedZone ? lockedZone + ZONE_SEP : '') + incoming), deliveryFee: d.deliveryFee || c.fee || d.deliveryFee }; }); }}
-                        className="w-full text-right px-3 py-2 hover:bg-violet-100 dark:hover:bg-violet-900/40 text-sm border-b border-violet-100 dark:border-violet-800 last:border-b-0"
-                      >
-                        <span className="font-bold text-gray-800 dark:text-gray-100">📱 {c.name || c.phone}</span>
-                        <span className="text-gray-500 dark:text-gray-400 text-xs mr-2" dir="ltr">{c.phone}</span>
-                        {c.count > 1 && <span className="text-violet-600 dark:text-violet-300 text-xs mr-2">{t('delivery.form.orderCount', { count: c.count })}</span>}
-                      </button>
-                    ))}
-                    </div>
-                  </div>
-                );
-              })()}
-              {knownCustomer && (
-                <button onClick={fillKnown} className="w-full text-right text-xs bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-green-700 dark:text-green-300 rounded-xl px-3 py-2 hover:bg-green-100">
-                  {t('delivery.form.knownCustomer', { count: knownCustomer.count })}
-                </button>
-              )}
-              <div className="w-full flex items-stretch border border-gray-200 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 overflow-hidden focus-within:ring-2 focus-within:ring-blue-500">
-                {lockedZone ? <span className="flex items-center px-3 py-2.5 bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200 text-sm font-bold whitespace-nowrap select-none border-l border-blue-200 dark:border-blue-700">{lockedZone}</span> : null}
-                <input type="text" placeholder={t('delivery.form.addressPlaceholder')} value={stripZonePrefix(draft.address, lockedZone)} onChange={e => applyAddressLocked(e.target.value)} onKeyDown={submitOnEnter} className="flex-1 min-w-0 px-4 py-2.5 bg-transparent text-gray-900 dark:text-gray-100 outline-none text-sm" />
-              </div>
-              <div className="flex gap-2">
-                <select value={draft.zone} onChange={e => selectZone(e.target.value)} onKeyDown={submitOnEnter} className="flex-1 px-3 py-2.5 border border-gray-200 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100">
-                  <option value="">{t('delivery.form.zonePlaceholder')}</option>
-                  {zones.map(z => <option key={z.name} value={z.name}>{t('delivery.form.zoneOption', { name: z.name, fee: z.fee })}</option>)}
-                </select>
-                <input type="number" placeholder={t('delivery.form.feePlaceholder')} value={draft.deliveryFee} onChange={e => setDraft({ ...draft, deliveryFee: e.target.value })} onKeyDown={submitOnEnter} className="w-28 px-3 py-2.5 border border-gray-200 dark:border-gray-600 rounded-xl bg-gray-50 dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-400" />
-              </div>
-              </div>
-              <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 p-3 sm:p-4 sm:col-span-2 flex flex-col gap-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-extrabold text-gray-800 dark:text-gray-100 text-sm flex items-center gap-1.5">📍 {t('delivery.zones.title', 'مناطق التوصيل')}</span>
-                  <span className="min-w-[22px] h-[22px] px-1.5 bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-200 text-xs font-bold rounded-full flex items-center justify-center">{zones.length}</span>
-                </div>
-                <div className="rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 p-2 space-y-2">
-                  <input type="text" placeholder={t('delivery.form.newZonePlaceholder')} value={newZone.name} onChange={e => setNewZone({ ...newZone, name: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void addZone(); } }} className="w-full px-3 py-2 text-sm border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 outline-none focus:ring-2 focus:ring-blue-500" />
-                  <div className="flex gap-2">
-                    <input type="number" placeholder={t('delivery.form.newZoneFeePlaceholder')} value={newZone.fee} onChange={e => setNewZone({ ...newZone, fee: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void addZone(); } }} className="flex-1 min-w-0 px-3 py-2 text-sm border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 outline-none focus:ring-2 focus:ring-blue-500" />
-                    <button onClick={addZone} title={editingZone ? t('common.save', 'حفظ') : t('delivery.zones.add', 'إضافة')} className={`px-4 py-2 text-sm rounded-lg font-bold transition-colors ${editingZone ? 'bg-blue-600 hover:bg-blue-700 text-white dark:bg-blue-500 dark:hover:bg-blue-600' : 'bg-gray-200 hover:bg-gray-300 dark:bg-gray-600 dark:hover:bg-gray-500 text-gray-700 dark:text-gray-200'}`}>{editingZone ? '✓' : '＋'}</button>
-                    {editingZone ? <button onClick={cancelEditZone} title={t('common.cancel', 'إلغاء')} className="px-3 py-2 text-sm bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 rounded-lg font-bold transition-colors">×</button> : null}
-                  </div>
-                  {editingZone ? <div className="text-[11px] text-blue-600 dark:text-blue-300 font-bold">{t('delivery.zones.editing', 'تعديل:')} {editingZone.name}</div> : null}
-                </div>
-                <div className="flex flex-col gap-1.5 overflow-y-auto max-h-44 pr-0.5">
-                  {zones.length === 0 ? (
-                    <div className="text-center text-xs text-gray-400 dark:text-gray-500 py-4">{t('delivery.zones.empty', 'لا توجد مناطق بعد — أضف أول منطقة بالأعلى')}</div>
-                  ) : zones.map(z => {
-                    const isEditing = editingZone && (editingZone._id || editingZone.name) === (z._id || z.name);
-                    return (
-                      <div key={z._id || z.name} className={`flex items-center gap-2 rounded-xl border px-3 py-2 transition-colors ${isEditing ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-300 dark:border-blue-700' : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-600'}`}>
-                        <span className="flex-1 min-w-0 truncate font-bold text-sm text-gray-800 dark:text-gray-100">{z.name}</span>
-                        <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">{z.fee} ج.م</span>
-                        <button onClick={() => startEditZone(z)} title={t('common.edit', 'تعديل')} className="w-7 h-7 rounded-lg flex items-center justify-center bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-600 dark:text-blue-300 transition-colors">✎</button>
-                        <button onClick={() => removeZone(z)} title={t('common.delete', 'حذف')} className="w-7 h-7 rounded-lg flex items-center justify-center bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-500 transition-colors">×</button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-            <div className="flex gap-3 mt-6">
-              <button onClick={() => { setShowForm(false); setLockedZone(''); setEditingZone(null); }} className="flex-1 py-2.5 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-xl font-bold hover:bg-gray-200 dark:hover:bg-gray-600">{t('delivery.form.cancel')}</button>
-              <button onClick={handleCreate} className="flex-1 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl font-bold shadow">{t('delivery.form.create')}</button>
-            </div>
           </div>
         </div>
       )}

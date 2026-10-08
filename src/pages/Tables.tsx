@@ -3809,7 +3809,7 @@ lastFocusedTableRef.current = tb; handleQuickBilling(tb, e); }, [handleQuickBill
                   ...(hasUnpaid && canPartialPayment(user) ? [
                     { key: 'payitems', label: t('billCard.items'), icon: <span className="text-base leading-none">🧾</span>, cls: 'bg-white dark:bg-gray-700 border-indigo-300 dark:border-indigo-700 text-indigo-600 dark:text-indigo-400', show: true, run: () => stablePayItems(selectedTable, stubEvt) },
                   ] as typeof acts : []),
-                  ...(tBills.some((b: Bill) => Array.isArray((b as any).sessions) && (b as any).sessions.length > 0) ? [
+                  ...(tBills.some((b: Bill) => ['draft','partial','overdue'].includes(b.status) && Array.isArray((b as any).sessions) && (b as any).sessions.length > 0) ? [
                     { key: 'paysessions', label: t('tables.actions.paySessions', 'دفع الجلسات'), icon: <span className="text-base leading-none">🎮</span>, cls: 'bg-white dark:bg-gray-700 border-cyan-300 dark:border-cyan-700 text-cyan-600 dark:text-cyan-400', show: true, run: () => { void openTableSessionsPay(tBills); } },
                   ] as typeof acts : []),
                   { key: 'qr', label: t('tables.qr.action'), icon: <QrCode className="h-4 w-4" />, cls: 'bg-white dark:bg-gray-700 border-orange-300 dark:border-orange-700 text-orange-600 dark:text-orange-400', show: !!orgIdForQr, run: () => setQrTable(selectedTable) },

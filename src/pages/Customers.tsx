@@ -13,6 +13,7 @@ import { useApp } from '../context/AppContext';
 import api from '../services/api';
 import { formatCurrency as formatCurrencyUtil, formatDecimal } from '../utils/formatters';
 import { canViewCustomers, canAddCustomer, canEditCustomer, canDeleteCustomer } from '../utils/permissionHelper';
+import ZoneManager from '../components/ZoneManager';
 import type { DirectoryCustomer } from '../services/api/customers';
 
 const PAGE_LIMIT = 25;
@@ -191,6 +192,9 @@ const Customers = () => {
             </div>
           ))}
         </div>
+
+        {/* مناطق التوصيل — إدارتها هنا (الاختيار للطلب داخل نافذة الأصناف) */}
+        <ZoneManager />
 
         {/* Search */}
         <div className="flex items-center gap-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2">

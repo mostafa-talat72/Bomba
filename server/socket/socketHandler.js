@@ -99,6 +99,72 @@ export const setupSocketIO = (io) => {
             });
         });
 
+        // هاتف → رئيسي: مكالمة واردة يطلب صاحبها فتح دليفري على الديسكتوب.
+        // يُبث لغرفة المنشأة (بلا المرسل)؛ عميل الديسكتوب يفتح تابًا جديدًا بالبيانات.
+        // مع إيصال استلام (ack) للهاتف ليميز "استلم الرئيسي" عن "أُرسل فقط".
+        socket.on("delivery:call-create", (data, ack) => {
+            try {
+                if (!userOrg) return;
+                const d = (data && typeof data === "object") ? data : {};
+                const number = String(d.number || "").replace(/\D/g, "").slice(0, 20);
+                if (!number) return;
+                console.log(`[delivery] call-create ${number} from ${socket.id} → org-${userOrg}`);
+                socket.to(`org-${userOrg}`).emit("delivery:incoming-call", {
+                    number,
+                    name: String(d.name || "").slice(0, 80),
+                    address: String(d.address || "").slice(0, 200),
+                    fromUser: socket.data.userId || null,
+                    at: Date.now(),
+                });
+                try {
+                    if (typeof ack === "function") ack({ ok: true, relayed: true, at: Date.now() });
+                } catch {}
+            } catch {}
+        });
+
+        // هاتف → رئيسي: رنين لحظي (قبل الضغط على إنشاء) — بطاقة جانبية + صوت على الديسكتوب.
+        socket.on("delivery:ringing", (data) => {
+            try {
+                if (!userOrg) return;
+                const d = (data && typeof data === "object") ? data : {};
+                const number = String(d.number || "").replace(/\D/g, "").slice(0, 20);
+                if (!number) return;
+                console.log(`[delivery] ringing ${number} from ${socket.id} → org-${userOrg}`);
+                socket.to(`org-${userOrg}`).emit("delivery:phone-ringing", {
+                    number,
+                    callId: String(d.callId || `${number}-${Date.now()}`).slice(0, 60),
+                    fromUser: socket.data.userId || null,
+                    at: Date.now(),
+                });
+            } catch {}
+        });
+
+        // رئيسي → هاتف: أمر الرد التلقائي (زر الإنشاء في بطاقة الرئيسي الجانبية).
+        socket.on("delivery:answer-request", (data) => {
+            try {
+                if (!userOrg) return;
+                const d = (data && typeof data === "object") ? data : {};
+                console.log(`[delivery] answer-request from ${socket.id} → org-${userOrg}`);
+                socket.to(`org-${userOrg}`).emit("delivery:answer-now", {
+                    callId: String(d.callId || "").slice(0, 60),
+                    at: Date.now(),
+                });
+            } catch {}
+        });
+
+        // رئيسي → هاتف: إخفاء نافذة/عائمة الهاتف بعد الإنشاء على الرئيسي.
+        socket.on("delivery:phone-dismiss", (data) => {
+            try {
+                if (!userOrg) return;
+                const d = (data && typeof data === "object") ? data : {};
+                console.log(`[delivery] phone-dismiss from ${socket.id} → org-${userOrg}`);
+                socket.to(`org-${userOrg}`).emit("delivery:dismiss-now", {
+                    callId: String(d.callId || "").slice(0, 60),
+                    at: Date.now(),
+                });
+            } catch {}
+        });
+
         // Order events — scoped to organization
         socket.on("order-created", (data) => {
             io.to(`org-${userOrg}`).emit("new-order", data);

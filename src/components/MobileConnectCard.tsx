@@ -68,6 +68,9 @@ interface QrEntry extends LanEntry {
   url: string;
   port: string;
   qr: string | null;
+  appUrl: string;
+  appPort: string;
+  appQr: string | null;
 }
 
 const MobileConnectCard: React.FC<{ showChromeOption?: boolean }> = ({ showChromeOption = true }) => {
@@ -75,7 +78,8 @@ const MobileConnectCard: React.FC<{ showChromeOption?: boolean }> = ({ showChrom
   const [loading, setLoading] = useState(true);
   const [entries, setEntries] = useState<QrEntry[]>([]);
   const [chromeOnly, setChromeOnly] = useState(false);
-  const [copiedIp, setCopiedIp] = useState<string | null>(null);
+  const [showAppQr, setShowAppQr] = useState(true);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -119,6 +123,17 @@ const MobileConnectCard: React.FC<{ showChromeOption?: boolean }> = ({ showChrom
           return '5000';
         }
       })();
+      // بورت السيرفر (API) الحقيقي من السيرفر نفسه — لا من عنوان المتصفح،
+      // لأن واجهة :3000 مجرد وكيل يمرر /api للباكند (غالبًا :5000).
+      const apiPort = (() => {
+        const p = Number((data as any)?.apiPort || 0);
+        if (p > 0) return String(p);
+        try {
+          const bp = new URL(base).port;
+          if (bp && bp !== '3000') return bp;
+        } catch {}
+        return '5000';
+      })();
       const built: QrEntry[] = [];
       for (const entry of rawList) {
         // Desktop/installed: :3000 is guaranteed (same-process frontend entry).
@@ -133,7 +148,8 @@ const MobileConnectCard: React.FC<{ showChromeOption?: boolean }> = ({ showChrom
         }
         const url = buildAppUrl(entry.ip, usePort);
         if (!url) continue;
-        built.push({ ...entry, url, port: usePort, qr: null });
+        const appUrl = buildAppUrl(entry.ip, apiPort) || '';
+        built.push({ ...entry, url, port: usePort, qr: null, appUrl, appPort: apiPort, appQr: null });
       }
       // QR images (sequential, cheap)
       for (const b of built) {
@@ -142,6 +158,14 @@ const MobileConnectCard: React.FC<{ showChromeOption?: boolean }> = ({ showChrom
           b.qr = await QRCode.toDataURL(payload, { width: 220, margin: 1 });
         } catch {
           b.qr = null;
+        }
+        // باركود التطبيق: رابط عادي دائمًا (ماسح التطبيق يستخرج http) — بلا Chrome-Intent
+        if (b.appUrl) {
+          try {
+            b.appQr = await QRCode.toDataURL(b.appUrl, { width: 220, margin: 1 });
+          } catch {
+            b.appQr = null;
+          }
         }
       }
       setEntries(built);
@@ -156,12 +180,13 @@ const MobileConnectCard: React.FC<{ showChromeOption?: boolean }> = ({ showChrom
     load();
   }, [load]);
 
-  const handleCopy = async (entry: QrEntry) => {
+  const handleCopy = async (entry: QrEntry, key?: string) => {
+    const text = key === 'app' ? entry.appUrl : entry.url;
     try {
-      await navigator.clipboard.writeText(entry.url);
+      await navigator.clipboard.writeText(text);
     } catch {
       const ta = document.createElement('textarea');
-      ta.value = entry.url;
+      ta.value = text;
       document.body.appendChild(ta);
       ta.select();
       try {
@@ -169,8 +194,9 @@ const MobileConnectCard: React.FC<{ showChromeOption?: boolean }> = ({ showChrom
       } catch {}
       document.body.removeChild(ta);
     }
-    setCopiedIp(entry.ip);
-    setTimeout(() => setCopiedIp(null), 2000);
+    const ck = key === 'app' ? `${entry.ip}#app` : entry.ip;
+    setCopiedKey(ck);
+    setTimeout(() => setCopiedKey(null), 2000);
   };
 
   return (
@@ -204,6 +230,15 @@ const MobileConnectCard: React.FC<{ showChromeOption?: boolean }> = ({ showChrom
                 {t('settings.mobile.chromeOnly')}
               </label>
             )}
+            <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showAppQr}
+                onChange={(e) => setShowAppQr(e.target.checked)}
+                className="w-4 h-4 accent-green-600"
+              />
+              {t('settings.mobile.appQrShow', 'إظهار باركود التطبيق (بورت السيرفر)')}
+            </label>
             <button
               type="button"
               onClick={load}
@@ -222,31 +257,66 @@ const MobileConnectCard: React.FC<{ showChromeOption?: boolean }> = ({ showChrom
           )}
           <div className={`grid gap-4 ${entries.length > 1 ? 'sm:grid-cols-2' : ''}`}>
             {entries.map((entry) => (
-              <div key={entry.ip} className="flex flex-col sm:flex-row items-center gap-4 bg-gray-50 dark:bg-gray-700 p-4 rounded-lg">
-                {entry.qr ? (
-                  <img src={entry.qr} alt="QR" className="w-44 h-44 rounded-lg border border-gray-200 dark:border-gray-600 bg-white p-1 flex-shrink-0" />
-                ) : (
-                  <div className="w-44 h-44 rounded-lg bg-gray-200 dark:bg-gray-600 flex items-center justify-center text-sm text-gray-500 flex-shrink-0">QR</div>
-                )}
-                <div className="flex-1 min-w-0 text-center sm:text-right w-full">
-                  <p className="text-sm font-bold text-gray-800 dark:text-gray-100 mb-1" dir="ltr">
-                    {entry.ip}:{entry.port}
-                  </p>
-                  {entry.iface && (
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mb-2" dir="ltr">{entry.iface}</p>
+              <div key={entry.ip} className="bg-gray-50 dark:bg-gray-700 p-4 rounded-lg space-y-4">
+                <div className="flex flex-col sm:flex-row items-center gap-4">
+                  {entry.qr ? (
+                    <img src={entry.qr} alt="QR" className="w-44 h-44 rounded-lg border border-gray-200 dark:border-gray-600 bg-white p-1 flex-shrink-0" />
+                  ) : (
+                    <div className="w-44 h-44 rounded-lg bg-gray-200 dark:bg-gray-600 flex items-center justify-center text-sm text-gray-500 flex-shrink-0">QR</div>
                   )}
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">{t('settings.mobile.scanHint')}</p>
-                  <p className="text-xs font-mono bg-white dark:bg-gray-800 rounded-lg px-2 py-1.5 mb-3 break-all" dir="ltr">
-                    {entry.url}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(entry)}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-lg"
-                  >
-                    {copiedIp === entry.ip ? t('settings.mobile.copied') : t('settings.mobile.copy')}
-                  </button>
+                  <div className="flex-1 min-w-0 text-center sm:text-right w-full">
+                    <p className="text-xs font-bold text-blue-700 dark:text-blue-300 mb-1">
+                      {t('settings.mobile.browserQrTitle', 'للمتصفح (موبايل/تابلت)')}
+                    </p>
+                    <p className="text-sm font-bold text-gray-800 dark:text-gray-100 mb-1" dir="ltr">
+                      {entry.ip}:{entry.port}
+                    </p>
+                    {entry.iface && (
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mb-2" dir="ltr">{entry.iface}</p>
+                    )}
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">{t('settings.mobile.scanHint')}</p>
+                    <p className="text-xs font-mono bg-white dark:bg-gray-800 rounded-lg px-2 py-1.5 mb-3 break-all" dir="ltr">
+                      {entry.url}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(entry)}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-lg"
+                    >
+                      {copiedKey === entry.ip ? t('settings.mobile.copied') : t('settings.mobile.copy')}
+                    </button>
+                  </div>
                 </div>
+                {showAppQr && entry.appUrl && (
+                  <div className="flex flex-col sm:flex-row items-center gap-4 border-t border-green-200 dark:border-green-800 pt-4">
+                    {entry.appQr ? (
+                      <img src={entry.appQr} alt="QR" className="w-44 h-44 rounded-lg border-2 border-green-500 dark:border-green-400 bg-white p-1 flex-shrink-0" />
+                    ) : (
+                      <div className="w-44 h-44 rounded-lg bg-gray-200 dark:bg-gray-600 flex items-center justify-center text-sm text-gray-500 flex-shrink-0">QR</div>
+                    )}
+                    <div className="flex-1 min-w-0 text-center sm:text-right w-full">
+                      <p className="text-xs font-bold text-green-700 dark:text-green-300 mb-1">
+                        {t('settings.mobile.appQrTitle', 'للتطبيق فقط — امسحه من داخل التطبيق')}
+                      </p>
+                      <p className="text-sm font-bold text-gray-800 dark:text-gray-100 mb-1" dir="ltr">
+                        {entry.ip}:{entry.appPort}
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
+                        {t('settings.mobile.appQrHint', 'يُدخل عنوان السيرفر في التطبيق مباشرة — لا تفتحه في المتصفح')}
+                      </p>
+                      <p className="text-xs font-mono bg-white dark:bg-gray-800 rounded-lg px-2 py-1.5 mb-3 break-all" dir="ltr">
+                        {entry.appUrl}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(entry, 'app')}
+                        className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm rounded-lg"
+                      >
+                        {copiedKey === `${entry.ip}#app` ? t('settings.mobile.copied') : t('settings.mobile.copy')}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>

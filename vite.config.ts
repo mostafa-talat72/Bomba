@@ -3,8 +3,13 @@ import react from '@vitejs/plugin-react';
 import compression from 'vite-plugin-compression';
 
 // https://vitejs.dev/config/
+// ختم البناء: تاريخ/وقت كل build — يظهر في اشعاراتى لقطع لخبطة النسخ (أي جهاز يعرض ختمه)
+const BUILD_ID = new Date().toISOString().slice(0, 16).replace('T', ' ');
 export default defineConfig({
   root: '.',
+  define: {
+    __BUILD_ID__: JSON.stringify(BUILD_ID),
+  },
   plugins: [
     react(),
     compression({

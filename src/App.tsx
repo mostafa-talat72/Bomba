@@ -15,6 +15,10 @@ import api from './services/api';
 import { openCashDrawerThroughAgent } from './utils/localPrintBridge';
 import Layout from './components/Layout';
 import ToastManager from './components/ToastManager';
+import CallDeliveryWatcher from './mobile/CallDeliveryWatcher';
+import NetworkBridge from './mobile/NetworkBridge';
+import WebViewGuard from './mobile/WebViewGuard';
+import { MobilePairingGate } from './mobile/PairingScreen';
 import ErrorBoundary from './components/ErrorBoundary';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -290,9 +294,14 @@ const App = () => {
                 <ToastManager>
                   <CashDrawerShortcut />
                   <ExitGuard />
+                  <CallDeliveryWatcher />
+                  <NetworkBridge />
+                  <WebViewGuard />
+                  <MobilePairingGate>
                   <div className="min-h-screen bg-gray-50 dark:bg-gray-900 font-cairo container-responsive">
                     <RouteHandler />
                   </div>
+                  </MobilePairingGate>
                 </ToastManager>
                 </TablesHeaderProvider>
               </OrganizationProvider>

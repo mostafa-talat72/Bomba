@@ -1022,6 +1022,44 @@ export const updateMyNotificationSettings = async (req, res) => {
     }
 };
 
+// ── وجهة إنشاء دليفري المكالمة لكل مستخدم (حصري: phone أو desktop) ────
+function readCallDeliveryTarget(user) {
+    const v = user.preferences && user.preferences.callDeliveryTarget;
+    return v === "desktop" ? "desktop" : "phone";
+}
+
+export const getMyCallSettings = async (req, res) => {
+    try {
+        const user = await User.findById(req.user._id);
+        if (!user) {
+            return res.status(404).json({ success: false, message: "المستخدم غير موجود" });
+        }
+        res.json({ success: true, data: { callDeliveryTarget: readCallDeliveryTarget(user) } });
+    } catch (error) {
+        res.status(500).json({ success: false, message: "خطأ في جلب إعدادات المكالمات", error: error.message });
+    }
+};
+
+export const updateMyCallSettings = async (req, res) => {
+    try {
+        const user = await User.findById(req.user._id);
+        if (!user) {
+            return res.status(404).json({ success: false, message: "المستخدم غير موجود" });
+        }
+        const target = req.body && req.body.callDeliveryTarget;
+        if (target !== "phone" && target !== "desktop") {
+            return res.status(400).json({ success: false, message: "قيمة غير صالحة (phone أو desktop)" });
+        }
+        user.preferences = user.preferences || {};
+        user.preferences.callDeliveryTarget = target;
+        user.markModified("preferences");
+        await user.save();
+        res.json({ success: true, message: "تم الحفظ بنجاح", data: { callDeliveryTarget: target } });
+    } catch (error) {
+        res.status(500).json({ success: false, message: "خطأ في حفظ إعدادات المكالمات", error: error.message });
+    }
+};
+
 function canManageTargetUser(req, user) {
     if (!sameObjectId(user.organization, req.user)) return false;
     return req.user.role === "admin" || req.user.hasPermission("users") || req.user.hasPermission("all");
