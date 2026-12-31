@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Gamepad2, Monitor, ShoppingCart, Receipt, TrendingUp, Clock, Users, DollarSign, BarChart3, Calendar, Coffee, Activity, Zap, Award } from 'lucide-react';
+import { Gamepad2, Monitor, ShoppingCart, Receipt, TrendingUp, Clock, Users, DollarSign, BarChart3, Calendar, Coffee, Activity, Zap, Award, CheckCircle2, Circle, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
 import { useApp } from '../context/AppContext';
@@ -48,10 +49,13 @@ const Dashboard = () => {
   const { t, i18n } = useTranslation();
   const { isRTL } = useLanguage();
   const { formatDate, formatTime } = useOrganization();
-  const { sessions, orders, bills, isAuthenticated, getRecentActivity, refreshData, fetchBills, fetchOrders, fetchSessions, fetchTables } = useApp();
+  const { sessions, orders, bills, tables, menuItems, users, user, isAuthenticated, getRecentActivity, refreshData, fetchBills, fetchOrders, fetchSessions, fetchTables } = useApp() as any;
   const [dashboardStats, setDashboardStats] = useState<DashboardStats | null>(null);
   const [recentActivity, setRecentActivity] = useState<RecentActivity[]>([]);
   const [loading, setLoading] = useState(true);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(() => {
+    try { return localStorage.getItem('mte:onboarding-dismissed') === '1'; } catch { return false; }
+  });
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -282,6 +286,16 @@ const Dashboard = () => {
     );
   }
 
+  const canManageUsers = ['owner', 'admin', 'manager'].includes(String(user?.role || ''));
+  const onboardingSteps = [
+    { done: (tables?.length || 0) > 0, href: '/tables', label: t('dashboard.onbTables', 'إضافة الطاولات والأقسام') },
+    { done: (menuItems?.length || 0) > 0, href: '/menu', label: t('dashboard.onbMenu', 'إضافة أصناف المنيو') },
+    ...(canManageUsers
+      ? [{ done: (users?.length || 0) > 1, href: '/users', label: t('dashboard.onbUsers', 'دعوة مستخدمين وتحديد صلاحياتهم') }]
+      : []),
+  ];
+  const showOnboarding = !onboardingDismissed && onboardingSteps.some((s) => !s.done);
+
   return (
     <div className="space-y-4 sm:space-y-8 p-2 sm:p-6 bg-gray-50 dark:bg-gray-900 min-h-screen">
       {/* Enhanced Welcome Section */}
@@ -324,6 +338,41 @@ const Dashboard = () => {
           </div>
         </div>
       </div>
+
+      {/* خطوات البداية السريعة — تظهر فقط أثناء استكمال الإعداد الأساسي */}
+      {showOnboarding ? (
+        <div className="bg-white dark:bg-gray-800 rounded-2xl border border-orange-200 dark:border-orange-900/50 p-4 sm:p-6 shadow-sm">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="text-base sm:text-lg font-extrabold text-gray-900 dark:text-white">
+              {t('dashboard.onboardingTitle', 'خطوات البداية السريعة')}
+            </h2>
+            <button
+              onClick={() => { setOnboardingDismissed(true); try { localStorage.setItem('mte:onboarding-dismissed', '1'); } catch {} }}
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+              title={t('common.close', 'إغلاق')}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="space-y-2">
+            {onboardingSteps.map((step) => (
+              <div key={step.href} className="flex items-center gap-3">
+                {step.done ? (
+                  <>
+                    <CheckCircle2 className="h-6 w-6 text-emerald-500 flex-shrink-0" />
+                    <span className="text-sm font-bold text-gray-400 line-through">{step.label}</span>
+                  </>
+                ) : (
+                  <Link to={step.href} className="flex items-center gap-3 min-h-[44px] flex-1 rounded-xl px-2 hover:bg-orange-50 dark:hover:bg-gray-700/60 transition-colors">
+                    <Circle className="h-6 w-6 text-orange-500 flex-shrink-0" />
+                    <span className="text-sm font-bold text-gray-800 dark:text-gray-100">{step.label}</span>
+                  </Link>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Enhanced Stats Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">

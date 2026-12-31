@@ -91,8 +91,12 @@ import deliveryCustomerRoutes from "./routes/deliveryCustomerRoutes.js";
 import auditRoutes from "./routes/auditRoutes.js";
 import shiftRoutes from "./routes/shiftRoutes.js";
 import clientErrorRoutes from "./routes/clientErrorRoutes.js";
+import { clearStartupLogs } from "./utils/clearStartupLogs.js";
 
 // Environment variables already loaded at the top of the file
+
+// تنظيف ملفات لوج السيرفر (logs/*.log + server.log) عند كل إقلاع حتى لا تتراكم.
+clearStartupLogs();
 
 // Validate sync configuration on startup
 const configValidation = validateSyncConfig();

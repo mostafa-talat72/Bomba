@@ -84,18 +84,31 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const showNotification = (
     message: string,
     type: 'success' | 'error' | 'warning' | 'info' = 'info',
-    opts?: { onClick?: () => void; sticky?: boolean; onClose?: () => void }
+    opts?: { onClick?: () => void; sticky?: boolean; onClose?: () => void; actionLabel?: string; durationMs?: number }
   ): React.ReactText => {
     const content = opts?.onClick ? (
-      <div onClick={opts.onClick} style={{ cursor: 'pointer' }}>
-        {message}
-      </div>
+      opts.actionLabel ? (
+        <div className="flex items-center gap-3">
+          <span>{message}</span>
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); opts.onClick?.(); }}
+            className="font-extrabold underline underline-offset-2 whitespace-nowrap"
+          >
+            {opts.actionLabel}
+          </button>
+        </div>
+      ) : (
+        <div onClick={opts.onClick} style={{ cursor: 'pointer' }}>
+          {message}
+        </div>
+      )
     ) : (
       message
     );
     const options = {
       // الحرج يبقى معلقاً حتى يقفله المستخدم يدوياً (نفاد مخزون/فشل نسخ...).
-      autoClose: (opts?.sticky ? false : 3500) as number | false,
+      autoClose: (opts?.durationMs ?? (opts?.sticky ? false : 3500)) as number | false,
       hideProgressBar: false,
       closeOnClick: true,
       pauseOnHover: true,

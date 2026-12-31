@@ -1,6 +1,17 @@
 {
   "backups": [
     {
+      "fileName": "bomba-backup-2026-12-31T02-00-00-782Z.json.gz",
+      "path": "احتياطيه\\bomba-backup-2026-12-31T02-00-00-782Z.json.gz",
+      "secondaryPath": null,
+      "size": 12892652,
+      "documents": 44914,
+      "collections": 38,
+      "encrypted": false,
+      "verified": true,
+      "createdAt": "2026-12-31T02:00:00.782Z"
+    },
+    {
       "fileName": "bomba-backup-2026-12-31T01-23-55-259Z.json.gz",
       "path": "احتياطيه\\bomba-backup-2026-12-31T01-23-55-259Z.json.gz",
       "secondaryPath": null,

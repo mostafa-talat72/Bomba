@@ -535,12 +535,13 @@ const Delivery = () => {
   // إنشاء مباشر داخل الطلب: فاتورة مسودة محلية تُفتح في نافذة الأصناف فورًا
   // (بلا نافذة وسيطة — بيانات العميل تُكتب/تُعدل داخل النافذة، والبحث التلقائي فيها).
   // الفاتورة على السيرفر تُنشأ عند أول حفظ داخل النافذة (نفس التصميم السابق).
-  const openDirectBill = (nc?: { phone?: string; customerName?: string; address?: string }) => {
+  const openDirectBill = (nc?: { phone?: string; customerName?: string; address?: string; deliveryFee?: number }, presetItems?: any[]) => {
     if (!canCreateDelivery(userRef.current)) {
       palert(t('common.permissionDenied'));
       return;
     }
     const draftId = `draft-${Date.now()}`;
+    const presetTotal = (presetItems || []).reduce((s: number, it: any) => s + (Number(it?.price) || 0) * (Number(it?.quantity) || 0), 0);
     setBillToEdit({
       __isDraft: true,
       _id: draftId,
@@ -553,16 +554,44 @@ const Delivery = () => {
         phone: String(nc?.phone || ''),
         address: String(nc?.address || ''),
         customerName: String(nc?.customerName || ''),
-        deliveryFee: 0,
+        deliveryFee: Math.max(0, Number(nc?.deliveryFee) || 0),
       },
-      orders: [],
-      subtotal: 0,
-      total: 0,
+      orders: presetItems?.length ? [{ items: presetItems }] : [],
+      subtotal: presetTotal,
+      total: presetTotal,
       discount: 0,
       paid: 0,
-      remaining: 0,
+      remaining: presetTotal,
       status: 'draft',
     } as any);
+  };
+
+  // فتح مسودة من طلب معلّق (إعادة آخر طلب من صفحة العملاء): أصناف + عميل + رسوم
+  const openFromPendingRepeat = (rep: any) => {
+    const items = (Array.isArray(rep?.items) ? rep.items : [])
+      .filter((it: any) => it && (it.name || it.menuItem))
+      .map((it: any) => ({
+        menuItem: String(it.menuItem?._id || it.menuItem?.id || it.menuItem || it.name || ''),
+        name: it.name || '',
+        price: Number(it.price) || 0,
+        quantity: Math.max(1, Number(it.quantity) || 1),
+        variant: it.variant || null,
+        notes: it.notes || undefined,
+        isService: it.isService === true,
+        showInPrint: it.showInPrint !== false,
+      }));
+    const cust = {
+      phone: String(rep?.customer?.phone || ''),
+      customerName: String(rep?.customer?.name || ''),
+      address: String(rep?.customer?.address || ''),
+      deliveryFee: Number(rep?.deliveryFee) || 0,
+    };
+    if (items.length) {
+      openDirectBill(cust, items);
+      palert(t('delivery.repeatLoaded', 'تم تحميل آخر طلب — راجع الأصناف ثم احفظ'), true);
+    } else if (rep?.customer) {
+      openDirectBill(cust);
+    }
   };
 
   // كاتب صامت لحالة التوصيل (ختم تلقائي في الخلفية — بلا أزرار يدوية)
@@ -770,6 +799,12 @@ const Delivery = () => {
         });
       } catch {}
     }
+    if (st?.repeatOrder) {
+      // إعادة آخر طلب عميل (من صفحة العملاء) — مسار الويب العادي؛ وضع التبويبات يستهلك المعلّق أدناه
+      const rep = st.repeatOrder;
+      navigate(location.pathname, { replace: true, state: {} });
+      openFromPendingRepeat(rep);
+    }
     if (st?.openPaymentForBill) {
       const bid = String(st.openPaymentForBill);
       navigate(location.pathname, { replace: true, state: {} });
@@ -782,6 +817,25 @@ const Delivery = () => {
       })();
     }
   }, [location.state]);
+
+  // الطلبات المعلّقة من صفحة العملاء (وضع التبويبات يفقد location.state — نفس حيلة المكالمة الواردة):
+  // مراقبة المفتاح حتى يصل الطلب مهما كانت طريقة التنقل، واستهلاكه مرة واحدة.
+  useEffect(() => {
+    const KEY = 'mte.pendingDeliveryOrder';
+    const consume = () => {
+      try {
+        const raw = localStorage.getItem(KEY);
+        if (!raw) return;
+        localStorage.removeItem(KEY);
+        const pd = JSON.parse(raw);
+        if (pd) openFromPendingRepeat(pd);
+      } catch {}
+    };
+    consume();
+    const iv = setInterval(consume, 700);
+    return () => clearInterval(iv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleWhatsApp = (bill: any) => {
     const phone = String(bill.deliveryInfo?.phone || bill.customerPhone || '').replace(/[^0-9]/g, '');

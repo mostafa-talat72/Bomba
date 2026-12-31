@@ -242,7 +242,47 @@ const Takeaway = () => {
   const navigate = useNavigate();
   useEffect(() => {
     const st = (location.state as any) || {};
-    if (st?.openPaymentForBill) {
+    if (st?.repeatOrder) {
+      // إعادة آخر طلب عميل (من صفحة العملاء): مسودة جديدة بنفس العميل والأصناف
+      const rep = st.repeatOrder;
+      navigate(location.pathname, { replace: true, state: {} });
+      if (!canCreateTakeaway(user)) { showNotification(t('common.permissionDenied'), 'error'); return; }
+      const items = (Array.isArray(rep.items) ? rep.items : [])
+        .filter((it: any) => it && (it.name || it.menuItem))
+        .map((it: any) => ({
+          menuItem: String(it.menuItem?._id || it.menuItem?.id || it.menuItem || it.name || ''),
+          name: it.name || '',
+          price: Number(it.price) || 0,
+          quantity: Math.max(1, Number(it.quantity) || 1),
+          variant: it.variant || null,
+          notes: it.notes || undefined,
+          isService: it.isService === true,
+          showInPrint: it.showInPrint !== false,
+        }));
+      if (!items.length) {
+        showNotification(t('takeaway.repeatEmpty', 'لا توجد أصناف في الطلب السابق'), 'error');
+        return;
+      }
+      const total = items.reduce((s: number, it: any) => s + it.price * it.quantity, 0);
+      const draftId = `draft-${Date.now()}`;
+      setBillToEdit({
+        __isDraft: true,
+        _id: draftId,
+        id: draftId,
+        fulfillmentType: 'takeaway',
+        billType: 'cafe',
+        customerName: rep.customer?.name || '',
+        customerPhone: rep.customer?.phone || '',
+        orders: [{ items }],
+        subtotal: total,
+        total,
+        discount: 0,
+        paid: 0,
+        remaining: total,
+        status: 'draft',
+      } as any);
+      showNotification(t('takeaway.repeatLoaded', 'تم تحميل آخر طلب — راجع الأصناف ثم احفظ'), 'success');
+    } else if (st?.openPaymentForBill) {
       const bid = String(st.openPaymentForBill);
       navigate(location.pathname, { replace: true, state: {} });
       (async () => {

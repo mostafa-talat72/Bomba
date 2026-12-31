@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ConfigProvider } from 'antd';
 import arEG from 'antd/locale/ar_EG';
@@ -8,13 +8,15 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/ar';
 import 'dayjs/locale/en';
 import 'dayjs/locale/fr';
-import { Users, Plus, Edit, Trash2, Search, X, ChevronRight, ChevronLeft, Phone, FileDown, FileSpreadsheet } from 'lucide-react';
+import { Users, Plus, Edit, Trash2, Search, X, ChevronRight, ChevronLeft, Phone, FileDown, FileSpreadsheet, ShoppingBag, History } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import api from '../services/api';
 import { formatCurrency as formatCurrencyUtil, formatDecimal } from '../utils/formatters';
 import { canViewCustomers, canAddCustomer, canEditCustomer, canDeleteCustomer } from '../utils/permissionHelper';
 import ZoneManager from '../components/ZoneManager';
 import MenuHierarchyFilter, { type MenuFilterValue } from '../components/MenuHierarchyFilter';
+import { loadSavedFilters, saveSavedFilters } from '../utils/savedFilters';
+import { useNavigate } from 'react-router-dom';
 import type { DirectoryCustomer } from '../services/api/customers';
 
 const PAGE_LIMIT = 25;
@@ -22,6 +24,11 @@ const PAGE_LIMIT = 25;
 const Customers = () => {
   const { t, i18n } = useTranslation();
   const { user, showNotification, menuItems, menuSections, menuCategories } = useApp() as any;
+  const navigate = useNavigate();
+  const savedUserId = String(user?._id || user?.id || '');
+  const [savedCustomers] = useState(() => loadSavedFilters('customers', savedUserId, {
+    menuFilter: { sectionIds: [], categoryIds: [], itemIds: [] } as MenuFilterValue,
+  }));
 
   const [rows, setRows] = useState<DirectoryCustomer[]>([]);
   const [total, setTotal] = useState(0);
@@ -38,7 +45,15 @@ const Customers = () => {
   const [deleteTarget, setDeleteTarget] = useState<DirectoryCustomer | null>(null);
   const [deleting, setDeleting] = useState(false);
   // فلتر المنيو (قسم/فئة/صنف): العملاء الذين طلبوا أصنافًا مطابقة، بإحصائيات منها فقط
-  const [menuFilter, setMenuFilter] = useState<MenuFilterValue>({ sectionIds: [], categoryIds: [], itemIds: [] });
+  const [menuFilter, setMenuFilter] = useState<MenuFilterValue>(() => ({
+    sectionIds: Array.isArray(savedCustomers.menuFilter?.sectionIds) ? savedCustomers.menuFilter.sectionIds : [],
+    categoryIds: Array.isArray(savedCustomers.menuFilter?.categoryIds) ? savedCustomers.menuFilter.categoryIds : [],
+    itemIds: Array.isArray(savedCustomers.menuFilter?.itemIds) ? savedCustomers.menuFilter.itemIds : [],
+  }));
+  useEffect(() => {
+    saveSavedFilters('customers', savedUserId, { menuFilter });
+  }, [savedUserId, menuFilter]);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
 
   const cur = localStorage.getItem('organizationCurrency') || 'EGP';
@@ -94,6 +109,27 @@ const Customers = () => {
     if (canViewCustomers(user)) void fetchPage();
   }, [fetchPage]);
 
+  // اختصارات: Ctrl/Cmd+K أو / للبحث، Escape لمسح البحث (خارج بقية الحقول)
+  useEffect(() => {
+    if (window.matchMedia?.('(pointer:fine)').matches) searchInputRef.current?.focus();
+    const handler = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      } else if (!typing && e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
+        setSearch(''); setDebouncedSearch(''); setPage(1);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+
   const openAdd = () => {
     setEditing(null);
     setForm({ name: '', phone: '', address: '' });
@@ -137,13 +173,36 @@ const Customers = () => {
 
   const confirmDelete = async () => {
     if (!deleteTarget) return;
+    const snapshot = {
+      phone: String((deleteTarget as any).phone || (deleteTarget as any).phoneDigits || ''),
+      customerName: (deleteTarget as any).customerName || undefined,
+      address: (deleteTarget as any).address || undefined,
+    };
     setDeleting(true);
     try {
       const res: any = await (api as any).deleteCustomer(String((deleteTarget as any)._id || (deleteTarget as any).id));
       if (res?.success) {
-        showNotification(t('customers.deletedOk', 'تم حذف العميل'), 'success');
         setDeleteTarget(null);
         await fetchPage();
+        // تراجع: إعادة إنشاء العميل من اللقطة (الفواتير مرتبطة بالهاتف فتعود إحصائياته)
+        showNotification(t('customers.deletedOk', 'تم حذف العميل'), 'success', {
+          actionLabel: t('common.undo', 'تراجع'),
+          durationMs: 8000,
+          onClick: async () => {
+            if (!snapshot.phone) return;
+            try {
+              const restored: any = await (api as any).createCustomer(snapshot);
+              if (restored?.success) {
+                showNotification(t('customers.restoredOk', 'تمت استعادة العميل'), 'success');
+                await fetchPage();
+              } else {
+                showNotification(restored?.message || t('customers.restoreError', 'تعذر استرجاع العميل'), 'error');
+              }
+            } catch (e: any) {
+              showNotification(e?.message || t('customers.restoreError', 'تعذر استرجاع العميل'), 'error');
+            }
+          },
+        });
       } else {
         showNotification(res?.message || t('customers.deleteError', 'فشل الحذف'), 'error');
       }
@@ -151,6 +210,60 @@ const Customers = () => {
       showNotification(e?.message || t('customers.deleteError', 'فشل الحذف'), 'error');
     } finally {
       setDeleting(false);
+    }
+  };
+
+  // إعادة آخر طلب: أحدث فاتورة للعميل بأصناف → مسودة دليفري معبأة في صفحة الدليفري
+  const handleRepeatOrder = async (c: any) => {
+    try {
+      const phone = String(c?.phone || c?.phoneDigits || '').trim();
+      if (!phone) return;
+      const listRes: any = await (api as any).getBills({ q: phone, all: true, page: 1, limit: 10, sort: 'newest', mode: 'list' });
+      const bills = Array.isArray(listRes?.data) ? listRes.data : [];
+      const withItems = bills.find((b: any) => (b?.orders || []).some((o: any) => Array.isArray(o?.items) && o.items.length > 0));
+      if (!withItems) {
+        showNotification(t('customers.noPreviousOrder', 'لا يوجد طلب سابق به أصناف لهذا العميل'), 'warning');
+        return;
+      }
+      const bid = String(withItems._id || withItems.id || '');
+      let bill: any = withItems;
+      if (bid) {
+        const fullRes: any = await (api as any).getBill(bid);
+        if (fullRes?.success && fullRes.data) bill = fullRes.data;
+      }
+      const items = (bill.orders || [])
+        .flatMap((o: any) => (Array.isArray(o?.items) ? o.items : []))
+        .filter((it: any) => it && (it.name || it.menuItem))
+        .map((it: any) => ({
+          menuItem: String(it.menuItem?._id || it.menuItem?.id || it.menuItem || it.name || ''),
+          name: it.name || '',
+          price: Number(it.price) || 0,
+          quantity: Number(it.quantity) || 1,
+          variant: it.variant || null,
+          notes: it.notes || undefined,
+          isService: it.isService === true,
+          showInPrint: it.showInPrint !== false,
+        }));
+      if (!items.length) {
+        showNotification(t('customers.noPreviousOrder', 'لا يوجد طلب سابق به أصناف لهذا العميل'), 'warning');
+        return;
+      }
+      // تعليق في التخزين (وضع التبويبات يفقد location.state) — صفحة الدليفري تستهلكه وتفتح المسودة
+      try {
+        localStorage.setItem('mte.pendingDeliveryOrder', JSON.stringify({
+          customer: {
+            name: c.customerName || bill.customerName || bill.deliveryInfo?.customerName || '',
+            phone: bill.customerPhone || bill.deliveryInfo?.phone || phone,
+            address: c.address || bill.deliveryInfo?.address || '',
+          },
+          items,
+          deliveryFee: Number(bill.deliveryInfo?.deliveryFee) || 0,
+          sourceBillNumber: bill.billNumber || '',
+        }));
+      } catch {}
+      navigate('/delivery');
+    } catch (e: any) {
+      showNotification(e?.message || t('customers.repeatError', 'تعذر تحميل آخر طلب'), 'error');
     }
   };
 
@@ -194,7 +307,7 @@ const Customers = () => {
         <div className="bg-white dark:bg-gray-800 rounded-2xl shadow border border-gray-200 dark:border-gray-700 p-10 text-center">
           <div className="text-5xl mb-3">🔒</div>
           <div className="text-lg font-extrabold text-gray-900 dark:text-white">{t('common.noBillsAccess', 'ليس لديك صلاحية')}</div>
-          <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">{t('common.contactAdmin', 'يرجى التواصل مع المدير للحصول على الصلاحية')}</div>
+          <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">{t('customers.permissionHint', 'مطلوبة صلاحية «العملاء» (customers). فعّلها لحسابك من صفحة المستخدمين — المالك/المدير يقدر يعدّل صلاحيات أي مستخدم من هناك.')}</div>
         </div>
       </div>
     );
@@ -275,11 +388,17 @@ const Customers = () => {
         <div className="flex items-center gap-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2">
           <Search className="h-4 w-4 text-gray-400 flex-shrink-0" />
           <input
+            ref={searchInputRef}
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder={t('customers.searchPh', 'بحث بالاسم أو الهاتف أو العنوان...')}
             className="flex-1 min-w-0 bg-transparent outline-none text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400"
           />
+          {loading ? (
+            <span className="text-xs font-bold text-sky-600 dark:text-sky-400 whitespace-nowrap animate-pulse">
+              {t('customers.loading', 'جارٍ التحميل…')}
+            </span>
+          ) : null}
           {search ? (
             <button onClick={() => setSearch('')} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 text-lg leading-none">×</button>
           ) : null}
@@ -316,11 +435,35 @@ const Customers = () => {
                     <td className="px-3 py-2.5 text-center text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">{fmtDate(c.stats?.lastOrderAt)}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center justify-center gap-1.5">
+                        {(c.stats?.orders ?? c.orderCount ?? 0) > 0 ? (
+                          <button
+                            onClick={() => void handleRepeatOrder(c)}
+                            title={t('customers.repeatLastOrder', 'إعادة آخر طلب')}
+                            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center bg-violet-50 hover:bg-violet-100 dark:bg-violet-900/30 dark:hover:bg-violet-900/50 text-violet-600 dark:text-violet-400 transition-colors"
+                          >
+                            <History className="h-4 w-4" />
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              try {
+                                localStorage.setItem('mte.pendingDeliveryOrder', JSON.stringify({
+                                  customer: { name: c.customerName || '', phone: String(c.phone || c.phoneDigits || ''), address: c.address || '' },
+                                }));
+                              } catch {}
+                              navigate('/delivery');
+                            }}
+                            title={t('customers.newOrder', 'طلب دليفري جديد')}
+                            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:hover:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400 transition-colors"
+                          >
+                            <ShoppingBag className="h-4 w-4" />
+                          </button>
+                        )}
                         {canEditCustomer(user) ? (
                           <button
                             onClick={() => openEdit(c)}
                             title={t('customers.edit', 'تعديل')}
-                            className="w-8 h-8 rounded-lg flex items-center justify-center bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-600 dark:text-blue-300 transition-colors"
+                            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-600 dark:text-blue-300 transition-colors"
                           >
                             <Edit className="h-4 w-4" />
                           </button>
@@ -329,7 +472,7 @@ const Customers = () => {
                           <button
                             onClick={() => setDeleteTarget(c)}
                             title={t('customers.delete', 'حذف')}
-                            className="w-8 h-8 rounded-lg flex items-center justify-center bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-600 dark:text-red-400 transition-colors"
+                            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-600 dark:text-red-400 transition-colors"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -341,7 +484,13 @@ const Customers = () => {
                 {rows.length === 0 && !loading ? (
                   <tr>
                     <td colSpan={7} className="px-3 py-10 text-center text-gray-400 dark:text-gray-500">
-                      {t('customers.noResults', 'لا يوجد عملاء')}
+                      <div>{t('customers.noResults', 'لا يوجد عملاء')}</div>
+                      <button
+                        onClick={() => { setSearch(''); setDebouncedSearch(''); setMenuFilter({ sectionIds: [], categoryIds: [], itemIds: [] }); setPage(1); }}
+                        className="mt-3 px-4 py-2 min-h-[44px] rounded-xl text-sm font-bold bg-sky-600 hover:bg-sky-700 text-white transition-colors"
+                      >
+                        {t('customers.clearFilters', 'مسح البحث والفلاتر')}
+                      </button>
                     </td>
                   </tr>
                 ) : null}
@@ -353,7 +502,7 @@ const Customers = () => {
             <button
               onClick={() => setPage(p => Math.max(1, p - 1))}
               disabled={page <= 1 || loading}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-bold bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 disabled:opacity-40 transition-colors"
+              className="flex items-center gap-1 px-4 py-1.5 min-h-[44px] rounded-lg text-sm font-bold bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 disabled:opacity-40 transition-colors"
             >
               <ChevronRight className="h-4 w-4" />{t('customers.prev', 'السابق')}
             </button>
@@ -363,7 +512,7 @@ const Customers = () => {
             <button
               onClick={() => setPage(p => Math.min(pages, p + 1))}
               disabled={page >= pages || loading}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-bold bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 disabled:opacity-40 transition-colors"
+              className="flex items-center gap-1 px-4 py-1.5 min-h-[44px] rounded-lg text-sm font-bold bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 disabled:opacity-40 transition-colors"
             >
               {t('customers.next', 'التالي')}<ChevronLeft className="h-4 w-4" />
             </button>

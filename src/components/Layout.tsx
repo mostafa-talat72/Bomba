@@ -50,6 +50,7 @@ import { runBackupWithProgress } from '../utils/exitBackup';
 import { useOrganization } from '../context/OrganizationContext';
 import NotificationCenter from './NotificationCenter';
 import LanStatusBadge from './LanStatusBadge';
+import ConnectionStatus from './ConnectionStatus';
 import PermissionGuard from './PermissionGuard';
 import LanguageSwitcher from './LanguageSwitcher';
 import ScrollButtons from './ScrollButtons';
@@ -791,6 +792,7 @@ const Layout = () => {
                   </div>
                 )}
                 <LanguageSwitcher />
+                <ConnectionStatus />
                 <LanStatusBadge />
                 <PermissionGuard requiredPermissions={['dashboard', 'playstation', 'computer', 'cafe', 'menu', 'billing', 'reports', 'inventory', 'costs', 'users', 'settings']}>
                   <NotificationCenter />
@@ -807,7 +809,7 @@ const Layout = () => {
             </div>
           </header>
 
-          <div className="px-3 sm:px-6 py-2 w-full">
+          <div className="px-3 sm:px-6 py-2 pb-20 md:pb-2 w-full">
             {tabCtx.tabsOn ? (
               tabCtx.tabs.map((tb) => (
                 <div key={tb.id} style={{ display: tb.id === tabCtx.activeId ? undefined : 'none' }}>
@@ -823,6 +825,31 @@ const Layout = () => {
         </main>
         </div>
       </div>
+      {/* شريط تنقّل سفلي سريع للموبايل/التابلت (POS) */}
+      <nav className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-white/95 dark:bg-gray-800/95 backdrop-blur border-t border-gray-200 dark:border-gray-700" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+        <div className="grid grid-cols-5">
+          {[
+            { href: '/', label: t('layout.home', 'الرئيسية'), icon: Home },
+            { href: '/tables', label: t('cafe.tables', 'الطاولات'), icon: TableIcon },
+            { href: '/takeaway', label: t('layout.takeaway', 'تيك أوي'), icon: ShoppingBag },
+            { href: '/bills', label: t('bills.title', 'الفواتير'), icon: Receipt },
+            { href: '/customers', label: t('customers.title', 'العملاء'), icon: Users },
+          ].map((item) => {
+            const active = item.href === '/' ? location.pathname === '/' : location.pathname.startsWith(item.href);
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.href}
+                onClick={(e) => handleNavLink(e, item.href)}
+                className={`flex flex-col items-center justify-center gap-0.5 py-2 min-h-[56px] text-[11px] font-bold transition-colors ${active ? 'text-violet-600 dark:text-violet-400' : 'text-gray-500 dark:text-gray-400'}`}
+              >
+                <Icon className="h-5 w-5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
       <ScrollButtons mainContentRef={mainContentRef} />
       
       {/* Occupied Tables Warning Modal */}

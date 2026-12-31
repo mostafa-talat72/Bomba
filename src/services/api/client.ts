@@ -161,10 +161,10 @@ class ApiClient {
           // تمرير كل الحقول الإضافية (totalStats/pagination/breakdowns/...) — إسقاطها كان يُصفّر الإحصائيات
           return { ...raw, success: true, data: inner, message: (raw as any)?.message, ...(extraBill ? { bill: extraBill } : {}) };
     } catch (error: unknown) {
-      if (error instanceof TypeError && error.message.includes('fetch')) {
+      if (error instanceof TypeError) {
         return {
           success: false,
-          message: 'خطأ في الاتصال بالخادم، تأكد من اتصالك بالإنترنت'
+          message: 'تعذر الوصول إلى السيرفر. تأكد أن برنامج MTE Systems يعمل على الجهاز الرئيسي ثم حاول مرة أخرى.'
         };
       }
       return {
@@ -223,10 +223,10 @@ class ApiClient {
 
       return data;
     } catch (error: unknown) {
-      if (error instanceof TypeError && error.message.includes('fetch')) {
+      if (error instanceof TypeError) {
         return {
           success: false,
-          message: 'خطأ في الاتصال بالخادم، تأكد من اتصالك بالإنترنت'
+          message: 'تعذر الوصول إلى السيرفر. تأكد أن برنامج MTE Systems يعمل على الجهاز الرئيسي ثم حاول مرة أخرى.'
         };
       }
 

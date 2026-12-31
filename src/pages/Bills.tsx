@@ -34,6 +34,7 @@ import { defaultDrawerForFulfillment, drawerLabel, drawerIcon, type CashDrawer }
 import BillItemsEditModal from '../components/tables/BillItemsEditModal';
 import { printBill } from '../utils/printBill';
 import MenuHierarchyFilter, { type MenuFilterValue } from '../components/MenuHierarchyFilter';
+import { loadSavedFilters, saveSavedFilters } from '../utils/savedFilters';
 
 const getAntdLocale = (language: string) => {
   switch (language) {
@@ -73,14 +74,36 @@ const Bills = () => {
     dayjs().set('hour', 7).set('minute', 0),
   ]);
 
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
+  // فلاتر محفوظة لكل مستخدم — تُستعاد كما تركها آخر مرة
+  const savedUserId = String((user as any)?._id || (user as any)?.id || '');
+  const [savedBills] = useState(() => loadSavedFilters('bills', savedUserId, {
+    typeFilter: 'all', statusFilter: 'all', sortOrder: 'newest',
+    menuFilter: { sectionIds: [], categoryIds: [], itemIds: [] } as MenuFilterValue,
+  }));
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>(
+    (['all', 'dine_in', 'takeaway', 'delivery'] as TypeFilter[]).includes(savedBills.typeFilter as TypeFilter)
+      ? (savedBills.typeFilter as TypeFilter) : 'all'
+  );
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(
+    (['all', 'draft', 'paid', 'cancelled'] as StatusFilter[]).includes(savedBills.statusFilter as StatusFilter)
+      ? (savedBills.statusFilter as StatusFilter) : 'all'
+  );
+  const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>(
+    savedBills.sortOrder === 'oldest' ? 'oldest' : 'newest'
+  );
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
   // فلتر المنيو (قسم/فئة/صنف): الفواتير المحتوية على الأصناف المطابقة فقط
-  const [menuFilter, setMenuFilter] = useState<MenuFilterValue>({ sectionIds: [], categoryIds: [], itemIds: [] });
+  const [menuFilter, setMenuFilter] = useState<MenuFilterValue>(() => ({
+    sectionIds: Array.isArray(savedBills.menuFilter?.sectionIds) ? savedBills.menuFilter.sectionIds : [],
+    categoryIds: Array.isArray(savedBills.menuFilter?.categoryIds) ? savedBills.menuFilter.categoryIds : [],
+    itemIds: Array.isArray(savedBills.menuFilter?.itemIds) ? savedBills.menuFilter.itemIds : [],
+  }));
+  useEffect(() => {
+    saveSavedFilters('bills', savedUserId, { typeFilter, statusFilter, sortOrder, menuFilter });
+  }, [savedUserId, typeFilter, statusFilter, sortOrder, menuFilter]);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [bills, setBills] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
@@ -536,6 +559,29 @@ const Bills = () => {
 
   useEffect(() => { void fetchPage(); }, [fetchPage]);
 
+  // اختصارات كاشير: Ctrl/Cmd+K أو / للبحث، R للتحديث (خارج الحقول)، Escape لمسح البحث
+  useEffect(() => {
+    if (window.matchMedia?.('(pointer:fine)').matches) searchInputRef.current?.focus();
+    const handler = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      } else if (!typing && e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (!typing && e.key.toLowerCase() === 'r') {
+        void fetchPage();
+      } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
+        setSearch(''); setDebouncedSearch(''); setPage(1);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [fetchPage]);
+
   // Fetch ALL matching bills (background) for export / print.
   // ملاحظة: البطاقات تجلب إجماليها من السيرفر (بلا سقف) — هذه للتصدير والطباعة والاحتياطي.
   // الملغاة مستبعدة — إلا لو طُلبت صراحة بفلتر الحالة.
@@ -688,6 +734,7 @@ const Bills = () => {
     try {
       const ok = await printBill(b, user?.organizationName, i18n.language, t);
       if (!ok) showNotification(t('bills.printError', 'فشلت طباعة الفاتورة'), 'error');
+      else showNotification(t('bills.printSent', 'تم إرسال الفاتورة للطباعة'), 'success');
     } catch { showNotification(t('bills.printError', 'فشلت طباعة الفاتورة'), 'error'); }
     finally { setPrinting(false); }
   };
@@ -774,7 +821,7 @@ const Bills = () => {
         <div className="bg-white dark:bg-gray-800 rounded-2xl shadow border border-gray-200 dark:border-gray-700 p-10 text-center">
           <div className="text-5xl mb-3">🔒</div>
           <div className="text-lg font-extrabold text-gray-900 dark:text-white">{t('common.noBillsAccess', 'ليس لديك صلاحية عرض صفحة الفواتير')}</div>
-          <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">{t('common.contactAdmin', 'يرجى التواصل مع المدير للحصول على الصلاحية')}</div>
+          <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">{t('bills.permissionHint', 'مطلوبة صلاحية «الفواتير» (bills). فعّلها لحسابك من صفحة المستخدمين — المالك/المدير يقدر يعدّل صلاحيات أي مستخدم من هناك.')}</div>
         </div>
       </div>
     );
@@ -816,6 +863,7 @@ const Bills = () => {
           <div className="relative flex-1">
             <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
             <input
+              ref={searchInputRef}
               value={search}
               onChange={e => { setSearch(e.target.value); setPage(1); }}
               placeholder={t('bills.searchPh', 'بحث برقم الفاتورة أو اسم/هاتف العميل أو العنوان...')}
@@ -827,6 +875,11 @@ const Bills = () => {
               </button>
             ) : null}
           </div>
+          {loading ? (
+            <span className="self-center text-xs font-bold text-violet-600 dark:text-violet-400 whitespace-nowrap animate-pulse">
+              {t('bills.loading', 'جارٍ التحميل…')}
+            </span>
+          ) : null}
           <button onClick={resetFilters} className="px-3.5 py-2.5 rounded-xl text-sm font-bold bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors whitespace-nowrap">
             {t('bills.reset', 'تصفير')}
           </button>
@@ -961,7 +1014,12 @@ const Bills = () => {
                   <RefreshCw className="h-6 w-6 animate-spin mx-auto mb-2" />{t('bills.loading', 'جارٍ التحميل...')}
                 </td></tr>
               ) : bills.length === 0 ? (
-                <tr><td colSpan={13} className="px-3 py-10 text-center text-gray-400 font-bold">{t('bills.empty', 'لا توجد فواتير مطابقة')}</td></tr>
+                <tr><td colSpan={13} className="px-3 py-10 text-center text-gray-400 font-bold">
+                  <div>{t('bills.empty', 'لا توجد فواتير مطابقة')}</div>
+                  <button onClick={resetFilters} className="mt-3 px-4 py-2 min-h-[44px] rounded-xl text-sm font-bold bg-violet-600 hover:bg-violet-700 text-white transition-colors">
+                    {t('bills.reset', 'تصفير الفلاتر')}
+                  </button>
+                </td></tr>
               ) : bills.map((b: any) => {
                 const tm = typeMeta(b.fulfillmentType);
                 const sm = statusMeta(b.status);
@@ -1018,7 +1076,7 @@ const Bills = () => {
                           <button
                             onClick={() => setBillToEdit(b)}
                             title={t('bills.edit', 'تعديل')}
-                            className="w-8 h-8 rounded-lg flex items-center justify-center bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-600 dark:text-blue-300 transition-colors"
+                            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-600 dark:text-blue-300 transition-colors"
                           >
                             <Edit className="h-4 w-4" />
                           </button>
@@ -1026,7 +1084,7 @@ const Bills = () => {
                         <button
                           onClick={() => void handlePrint(b)}
                           title={t('bills.print', 'طباعة')}
-                          className="w-8 h-8 rounded-lg flex items-center justify-center bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-300 transition-colors"
+                          className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-300 transition-colors"
                         >
                           <Printer className="h-4 w-4" />
                         </button>
@@ -1035,7 +1093,7 @@ const Bills = () => {
                             onClick={() => setPayTarget({ bill: b, method: 'cash', drawer: defaultDrawerForFulfillment((b as any)?.fulfillmentType) })}
                             disabled={payingId === String(b._id || b.id)}
                             title={t('bills.payFull', 'دفع الفاتورة بالكامل')}
-                            className="w-8 h-8 rounded-lg flex items-center justify-center bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:hover:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400 transition-colors disabled:opacity-50"
+                            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:hover:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400 transition-colors disabled:opacity-50"
                           >
                             <DollarSign className="h-4 w-4" />
                           </button>
@@ -1044,7 +1102,7 @@ const Bills = () => {
                           <button
                             onClick={() => handleDelete(b)}
                             title={t('bills.delete', 'حذف')}
-                            className="w-8 h-8 rounded-lg flex items-center justify-center bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-500 transition-colors"
+                            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-500 transition-colors"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -1091,7 +1149,7 @@ const Bills = () => {
                 <div className="font-mono font-extrabold text-base leading-tight break-all" dir="ltr">{dispBillNo(selected.billNumber) || String(selected._id || '')}</div>
                 <div className="text-xs text-violet-100">{typeMeta(selected.fulfillmentType).label} · {statusMeta(selected.status).label} · {fmtDateTime(selected.createdAt)}</div>
               </div>
-              <button onClick={() => setShowDetail(false)} className="w-8 h-8 bg-white/15 hover:bg-white/25 rounded-xl flex items-center justify-center text-white transition-colors">
+              <button onClick={() => setShowDetail(false)} className="w-11 h-11 min-w-[44px] min-h-[44px] bg-white/15 hover:bg-white/25 rounded-xl flex items-center justify-center text-white transition-colors">
                 <X className="h-4 w-4" />
               </button>
             </div>
