@@ -31,50 +31,142 @@ export const isTabablePath = (p?: string | null): boolean => {
   return !NON_TAB_PREFIXES.some((pre) => n === pre || n.startsWith(pre));
 };
 
-// ── تتبع المودال: أي تبويب فيه نافذة مغطية؟ ──────────────────────────────
-// المودالات تُبث إلى document.body (خارج شجرة التبويب) — فنراقب DOM وننسب
-// كل نافذة للتبويب النشط لحظة ظهورها.
+// ── تتبع النوافذ المنبثقة لتحديث عنوان تبويبة الصفحة النشطة ─────────────
 let activeTabIdRef: number | null = null;
-const modalCounts = new Map<number, number>();
+interface TrackedModalWindow {
+  id: string;
+  ownerTabId: number;
+  title: string;
+  element: HTMLElement;
+}
+
+const modalWindows = new Map<string, TrackedModalWindow>();
 const modalListeners = new Set<() => void>();
-const emitModals = () => { modalListeners.forEach((l) => { try { l(); } catch {} }); };
-
-const MODAL_SEL = '.modal-backdrop, .ant-modal-wrap, .ant-modal-confirm, [data-tab-modal]';
-
-const noteModalOpened = (): (() => void) => {
-  const tabId = activeTabIdRef;
-  if (tabId == null) return () => {};
-  modalCounts.set(tabId, (modalCounts.get(tabId) || 0) + 1);
-  emitModals();
-  let done = false;
-  return () => {
-    if (done) return;
-    done = true;
-    const cur = (modalCounts.get(tabId) || 1) - 1;
-    if (cur <= 0) modalCounts.delete(tabId);
-    else modalCounts.set(tabId, cur);
-    emitModals();
-  };
+let nextModalWindowId = 0;
+const emitWindowChanges = () => {
+  modalListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch (error) {
+      console.error('Failed to update desktop tab title:', error);
+    }
+  });
 };
 
-export const subscribeModalCounts = (l: () => void): (() => void) => {
+const WINDOW_ROOT_SEL = '.modal-backdrop, .ant-modal-wrap, .fixed.inset-0[class*="bg-black"], .fixed.inset-0[class*="bg-slate-950"], [role="dialog"]';
+
+const getWindowTitle = (element: HTMLElement): string => {
+  const explicitTitle = element.getAttribute('data-window-title')?.trim();
+  if (explicitTitle) return explicitTitle;
+
+  const titleElement = element.querySelector<HTMLElement>(
+    '.ant-modal-title, .ant-modal-confirm-title, [data-window-title], h1, h2, h3, h4, h5, h6, [role="heading"]'
+  );
+  const labelledBy = element.getAttribute('aria-labelledby')
+    ?.split(/\s+/)
+    .map((id) => document.getElementById(id)?.innerText)
+    .filter(Boolean)
+    .join(' ');
+  return (
+    titleElement?.innerText?.replace(/\s+/g, ' ').trim() ||
+    labelledBy?.replace(/\s+/g, ' ').trim() ||
+    element.getAttribute('aria-label')?.trim() ||
+    element.getAttribute('title')?.trim() ||
+    ''
+  );
+};
+
+const collectWindowRoots = (node: Element): HTMLElement[] => {
+  const roots: HTMLElement[] = [];
+  if (node instanceof HTMLElement && node.matches(WINDOW_ROOT_SEL)) roots.push(node);
+  node.querySelectorAll<HTMLElement>(WINDOW_ROOT_SEL).forEach((root) => roots.push(root));
+
+  const portals = [
+    ...(node instanceof HTMLElement && node.matches('[data-tab-modal]') ? [node] : []),
+    ...Array.from(node.querySelectorAll<HTMLElement>('[data-tab-modal]')),
+  ];
+  portals.forEach((portal) => {
+    if (!portal.querySelector(WINDOW_ROOT_SEL)) roots.push(portal);
+  });
+  return roots;
+};
+
+const trackModalWindow = (element: HTMLElement): void => {
+  const title = getWindowTitle(element);
+  const existingId = element.dataset.windowId;
+  if (!title) {
+    if (existingId) untrackModalWindow(element);
+    return;
+  }
+
+  if (existingId) {
+    const existing = modalWindows.get(existingId);
+    if (!existing || existing.title === title) return;
+    modalWindows.set(existingId, { ...existing, title });
+    emitWindowChanges();
+    return;
+  }
+
+  const ownerTabId = activeTabIdRef;
+  if (ownerTabId == null) return;
+  const id = `window-${++nextModalWindowId}`;
+  const entry = { id, ownerTabId, title, element };
+  element.dataset.windowId = id;
+  element.dataset.ownerTab = String(ownerTabId);
+  element.classList.add('tab-window-root');
+  modalWindows.set(id, entry);
+  emitWindowChanges();
+};
+
+const untrackModalWindow = (element: HTMLElement): void => {
+  const id = element.dataset.windowId;
+  if (!id) return;
+  const entry = modalWindows.get(id);
+  if (!entry) return;
+  modalWindows.delete(id);
+  delete element.dataset.windowId;
+  delete element.dataset.ownerTab;
+  element.classList.remove('tab-window-root', 'tab-modal-hidden');
+  emitWindowChanges();
+};
+
+export const subscribeModalWindows = (l: () => void): (() => void) => {
   modalListeners.add(l);
   return () => { modalListeners.delete(l); };
 };
 
-export const getModalCount = (tabId: number): number => modalCounts.get(tabId) || 0;
-
-/** إظهار نوافذ التبويب النشط فقط — نوافذ التبويبات الأخرى مخفية مع تبويبها */
-export const applyModalVisibility = (): void => {
-  const active = activeTabIdRef;
-  try {
-    document.body.querySelectorAll(MODAL_SEL).forEach((el) => {
-      const h = el as HTMLElement;
-      const owner = h?.dataset?.ownerTab;
-      h.classList.toggle('tab-modal-hidden', !!owner && Number(owner) !== active);
-    });
-  } catch {}
+const getActiveModalTitle = (tabId: number): string | null => {
+  const windows = [...modalWindows.values()].filter((window) => window.ownerTabId === tabId);
+  return windows.length ? windows[windows.length - 1].title : null;
 };
+
+export const getModalCount = (tabId: number): number =>
+  [...modalWindows.values()].filter((window) => window.ownerTabId === tabId).length;
+
+/** إخفاء النوافذ التابعة للصفحات غير النشطة مع إبقاء نوافذ الصفحة النشطة كما هي */
+export function applyModalVisibility(): void {
+  try {
+    modalWindows.forEach((window) => {
+      window.element.classList.toggle(
+        'tab-modal-hidden',
+        window.ownerTabId !== activeTabIdRef
+      );
+    });
+
+    document.body.querySelectorAll<HTMLElement>('.ant-modal-mask').forEach((mask) => {
+      const root = mask.closest('.ant-modal-root');
+      const modal = root?.querySelector<HTMLElement>('.ant-modal-wrap');
+      const id = modal?.dataset.windowId;
+      const window = id ? modalWindows.get(id) : null;
+      mask.classList.toggle(
+        'tab-modal-hidden',
+        Boolean(window && window.ownerTabId !== activeTabIdRef)
+      );
+    });
+  } catch (error) {
+    console.error('Failed to update desktop window visibility:', error);
+  }
+}
 
 interface TabsCtx {
   tabsOn: boolean;
@@ -86,9 +178,10 @@ interface TabsCtx {
   navigateInTab: (path: string) => void;
   closeTab: (id: number) => void;
   switchTab: (id: number) => void;
+  activeWindowTitle: string | null;
+  modalRevision: number;
   /** مزامنة مسار التبويب النشط مع تنقلات الراوتر الداخلية */
   syncPath: (pathname: string) => void;
-  modalTick: number;
   saveScroll: (path: string, y: number) => void;
   getScroll: (path: string) => number | undefined;
 }
@@ -116,7 +209,7 @@ export const TabsProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [tabs, setTabs] = useState<DeskTab[]>(tabsRef.current);
   const activeRef = useRef<number>(0);
   const [activeId, setActiveId] = useState<number>(0);
-  const [modalTick, setModalTick] = useState(0);
+  const [modalRevision, setModalRevision] = useState(0);
 
   const commitTabs = useCallback((next: DeskTab[]) => {
     tabsRef.current = next;
@@ -125,7 +218,6 @@ export const TabsProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const activate = useCallback((id: number, path?: string) => {
     activeRef.current = id;
-    // تحديث فوري متزامن — قبل applyModalVisibility وقبل أي قراءة (الـ effect وحده متأخر)
     activeTabIdRef = tabsOn ? id : null;
     setActiveId(id);
     applyModalVisibility();
@@ -143,54 +235,72 @@ export const TabsProvider: React.FC<{ children: React.ReactNode }> = ({ children
     activeTabIdRef = tabsOn ? activeRef.current : null;
     return () => {
       activeTabIdRef = null;
-      modalCounts.clear();
-      emitModals();
+      modalWindows.forEach(({ element }) => {
+        element.classList.remove('tab-window-root', 'tab-modal-hidden');
+        delete element.dataset.windowId;
+        delete element.dataset.ownerTab;
+      });
+      modalWindows.clear();
     };
   }, [tabsOn]);
 
-  // مراقبة النوافذ المنبثقة في body ونسبها للتبويب النشط
+  // مراقبة نوافذ الصفحات والـ portals ونسبها للتبويب الذي فتحها.
   useEffect(() => {
     if (!tabsOn) return;
-    const seen = new WeakMap<Element, () => void>();
-    const track = (el: Element) => {
-      if (seen.has(el)) return;
-      seen.set(el, noteModalOpened());
-      // نسب النافذة للتبويب النشط لحظة ظهورها
-      try {
-        if (activeTabIdRef != null) (el as HTMLElement).dataset.ownerTab = String(activeTabIdRef);
-      } catch {}
-      applyModalVisibility();
+    const trackNearest = (node: Element) => {
+      const nearest = node.closest<HTMLElement>(WINDOW_ROOT_SEL);
+      if (nearest) trackModalWindow(nearest);
+      else {
+        const portal = node.closest<HTMLElement>('[data-tab-modal]');
+        if (portal && !portal.querySelector(WINDOW_ROOT_SEL)) trackModalWindow(portal);
+      }
     };
-    try {
-      document.body.querySelectorAll(MODAL_SEL).forEach(track);
-    } catch {}
+    const trackIn = (node: Element) => {
+      collectWindowRoots(node).forEach(trackModalWindow);
+      trackNearest(node);
+    };
+    const untrackIn = (node: Element) => {
+      collectWindowRoots(node).forEach(untrackModalWindow);
+      if (node instanceof HTMLElement) untrackModalWindow(node);
+    };
+
+    collectWindowRoots(document.body).forEach(trackModalWindow);
+    applyModalVisibility();
     const obs = new MutationObserver((muts) => {
       muts.forEach((m) => {
         m.addedNodes.forEach((n) => {
           if (!(n instanceof Element)) return;
-          try {
-            if (n.matches(MODAL_SEL)) track(n);
-            n.querySelectorAll(MODAL_SEL).forEach(track);
-          } catch {}
+          trackIn(n);
         });
         m.removedNodes.forEach((n) => {
           if (!(n instanceof Element)) return;
-          try {
-            const leave = seen.get(n);
-            if (leave) { seen.delete(n); leave(); }
-            n.querySelectorAll(MODAL_SEL).forEach((el) => {
-              const l = seen.get(el);
-              if (l) { seen.delete(el); l(); }
-            });
-          } catch {}
+          untrackIn(n);
         });
+        if (m.type === 'childList' && m.removedNodes.length > 0 && m.target instanceof Element) {
+          trackNearest(m.target);
+        }
+        if (m.type === 'characterData' || m.type === 'attributes') {
+          const target = m.target instanceof Element ? m.target : m.target.parentElement;
+          if (target) trackNearest(target);
+        }
       });
+      applyModalVisibility();
     });
-    try { obs.observe(document.body, { childList: true, subtree: true }); } catch {}
+    obs.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['class', 'aria-label', 'aria-labelledby', 'data-window-title', 'title'],
+    });
     return () => { try { obs.disconnect(); } catch {} };
   }, [tabsOn]);
 
-  useEffect(() => subscribeModalCounts(() => setModalTick((x) => x + 1)), []);
+  useEffect(() => {
+    const updateTitle = () => setModalRevision((revision) => revision + 1);
+    updateTitle();
+    return subscribeModalWindows(updateTitle);
+  }, []);
 
   // وضع الديسكتوب على body لإزاحة النوافذ أسفل شريط التبويبات
   useEffect(() => {
@@ -281,6 +391,7 @@ export const TabsProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const getScroll = useCallback((path: string) => {
     return scrollMap.current[normalizeTabPath(path)];
   }, []);
+  const activeWindowTitle = getActiveModalTitle(activeId);
 
   const value = useMemo<TabsCtx>(() => ({
     tabsOn,
@@ -290,12 +401,13 @@ export const TabsProvider: React.FC<{ children: React.ReactNode }> = ({ children
     openTab,
     closeTab,
     switchTab,
+    activeWindowTitle,
+    modalRevision,
     navigateInTab,
     syncPath,
-    modalTick,
     saveScroll,
     getScroll,
-  }), [tabsOn, tabs, activeId, openTab, closeTab, switchTab, navigateInTab, syncPath, modalTick, saveScroll, getScroll]);
+  }), [tabsOn, tabs, activeId, openTab, closeTab, switchTab, activeWindowTitle, modalRevision, navigateInTab, syncPath, saveScroll, getScroll]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 };

@@ -494,7 +494,7 @@ const Layout = () => {
       <DesktopRingingCard />
       {/* شريط التبويبات — أعلى التطبيق وفوق كل النوافذ المنبثقة */}
       {tabCtx.tabsOn && (
-        <div className="relative z-[2000] flex-shrink-0">
+        <div className="relative z-[11000] flex-shrink-0">
           <DesktopTabBar links={tabLinks} />
         </div>
       )}

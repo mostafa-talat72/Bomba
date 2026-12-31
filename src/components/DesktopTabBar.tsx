@@ -1,7 +1,7 @@
 import React from 'react';
 import { X, FileText, Plus } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
-import { useTabs, getModalCount } from '../context/TabsContext';
+import { getModalCount, useTabs } from '../context/TabsContext';
 
 export interface TabLinkMeta {
   name: string;
@@ -10,12 +10,10 @@ export interface TabLinkMeta {
 }
 
 /**
- * شريط تبويبات الديسكتوب: أيقونة + اسم الصفحة لكل تبويب، زر إغلاق،
- * ونقطة تنبيه عند وجود نافذة منبثقة مفتوحة داخل التبويب.
+ * شريط تبويبات الديسكتوب: اسم التبويب النشط يتبع النافذة الظاهرة داخله.
  */
 const DesktopTabBar: React.FC<{ links: TabLinkMeta[] }> = ({ links }) => {
-  const { tabs, activeId, switchTab, closeTab, openTab, modalTick } = useTabs();
-  void modalTick;
+  const { tabs, activeId, switchTab, closeTab, openTab, activeWindowTitle } = useTabs();
   const { isRTL } = useLanguage();
 
   const metaOf = (path: string): TabLinkMeta => {
@@ -38,14 +36,15 @@ const DesktopTabBar: React.FC<{ links: TabLinkMeta[] }> = ({ links }) => {
         const meta = metaOf(tb.path);
         const Icon = meta.icon || FileText;
         const active = tb.id === activeId;
-        const modals = getModalCount(tb.id);
+        const modalCount = getModalCount(tb.id);
+        const title = active && activeWindowTitle ? activeWindowTitle : meta.name;
         return (
           <div
             key={tb.id}
             role="tab"
             aria-selected={active}
             onClick={() => switchTab(tb.id)}
-            title={meta.name}
+            title={title}
             className={`group relative flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-t-lg border border-b-0 cursor-pointer whitespace-nowrap transition-colors min-w-0 max-w-[180px] ${
               active
                 ? 'bg-gray-50 dark:bg-gray-900 text-orange-700 dark:text-orange-300 border-gray-200 dark:border-gray-700 border-b-gray-50 dark:border-b-gray-900 -mb-px z-10'
@@ -53,8 +52,8 @@ const DesktopTabBar: React.FC<{ links: TabLinkMeta[] }> = ({ links }) => {
             }`}
           >
             <Icon className="h-4 w-4 flex-shrink-0" />
-            <span className="truncate">{meta.name}</span>
-            {modals > 0 && (
+            <span className="truncate">{title}</span>
+            {modalCount > 0 && (
               <span
                 title="نافذة مفتوحة"
                 className="flex-shrink-0 w-2 h-2 rounded-full bg-orange-500 animate-pulse"

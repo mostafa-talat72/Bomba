@@ -193,7 +193,11 @@ const OrderModal: React.FC<OrderModalProps> = ({
 
   return (
     <ModalPortal>
-    <div className="fixed inset-0 z-[300] flex bg-black/50" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div
+      className="fixed inset-0 z-[300] flex bg-black/50"
+      data-window-title={`${isEdit ? t('cafe.orderModal.editOrderTitle') : t('cafe.orderModal.newOrderTitle')} — ${t('cafe.orderModal.table', { number: getTableDisplay(table.number, i18n.language) })}`}
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+    >
       <div className="bg-white dark:bg-gray-900 w-full flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
 
         {/* HEADER — بدون بحث */}

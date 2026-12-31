@@ -1335,6 +1335,9 @@ body.hide-scroll-buttons button[title="النزول للأسفل"] {
 body.desk-tabs-on [data-tab-modal] > .fixed.inset-0 {
   top: 40px !important;
 }
+body.desk-tabs-on .tab-window-root.fixed.inset-0 {
+  top: 40px !important;
+}
 body.desk-tabs-on .ant-modal-wrap,
 body.desk-tabs-on .ant-modal-mask {
   top: 40px !important;
