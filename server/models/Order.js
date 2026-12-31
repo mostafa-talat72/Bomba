@@ -336,6 +336,9 @@ orderSchema.index({ organization: 1, table: 1, createdAt: -1 });
 orderSchema.index({ organization: 1, createdAt: -1 });
 orderSchema.index({ organization: 1, isDeleted: 1, createdAt: -1 }); // للتقارير المؤهلة حسب النطاق الزمني
 orderSchema.index({ table: 1, status: 1 }); // Index for table-status queries
+// فلتر المنيو (فواتير تحوي أصنافًا محددة) + بحث العملاء بالهاتف
+orderSchema.index({ organization: 1, "items.menuItem": 1 });
+orderSchema.index({ organization: 1, customerPhone: 1, createdAt: -1 });
 
 // Soft delete fields - isDeleted, deletedAt, deletedBy
 orderSchema.add({

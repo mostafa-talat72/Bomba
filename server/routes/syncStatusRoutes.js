@@ -1,5 +1,5 @@
 import express from "express";
-import { getSyncStatus } from "../controllers/syncStatusController.js";
+import { getSyncStatus, getSystemHealth } from "../controllers/syncStatusController.js";
 import { protect, authorize } from "../middleware/auth.js";
 
 const router = express.Router();
@@ -10,5 +10,6 @@ router.use(protect);
 router.use(authorize("settings", "all"));
 
 router.get("/", getSyncStatus);
+router.get("/system-health", getSystemHealth);
 
 export default router;

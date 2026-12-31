@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { X, Search, Save, ShoppingCart, Table as TableIcon, AlertTriangle, CheckCircle, Printer, Plus, Trash2, Edit, ChefHat, Settings } from 'lucide-react';
+import { X, Search, Save, ShoppingCart, Table as TableIcon, AlertTriangle, CheckCircle, Printer, Plus, Trash2, Edit, ChefHat, Settings, Star } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Bill, MenuItem, MenuSection, MenuCategory } from '../../services/api';
 import { api } from '../../services/api';
@@ -241,7 +241,7 @@ const BillItemsEditModal: React.FC<Props> = ({ isOpen, onClose, bill, menuItems,
   // معرف الفاتورة المنشأة من المسودة: أي حفظ لاحق يُحدِّثها بدل إنشاء واحدة جديدة.
   const createdBillIdRef = useRef<string | null>(null);
 
-  const { user } = useApp() as any;
+  const { user, orders: contextOrders } = useApp() as any;
   const canEditPrice = canEditItemPrice(user);
   const canApplyDiscount = canApplyManualDiscount(user);
   const [showPriceEditModal, setShowPriceEditModal] = useState(false);
@@ -333,7 +333,23 @@ const BillItemsEditModal: React.FC<Props> = ({ isOpen, onClose, bill, menuItems,
       isService: (it as any).isService === true,
       showInPrint: (it as any).showInPrint !== false,
     } as any as LocalOrderItem));
-    setItems(normalized);
+    // استعادة مسودة محفوظة تلقائيًا (أُغلقت النافذة قبل الحفظ) — للمسودات الجديدة فقط
+    let initialItems = normalized;
+    if ((fullBill as any).__isDraft) {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(`mte:draftItems:${(fullBill as any)._id || (fullBill as any).id}`) || 'null');
+        if (Array.isArray(saved)) {
+          initialItems = saved
+            .filter((it: any) => it && it.menuItem && it.name)
+            .map((it: any) => ({
+              ...it,
+              price: Number(it.price) || 0,
+              quantity: Math.max(1, Number(it.quantity) || 1),
+            })) as AggregatedEditItem[];
+        }
+      } catch {}
+    }
+    setItems(initialItems);
     // حِمّل الخصم اليدوي المجمّع من الطلبات تلقائياً
     const aggManual = (orders as any[]).reduce((sum: number, o: any) => sum + (Number(o?.discount) || 0), 0);
     setBillManualDiscount(aggManual);
@@ -343,6 +359,17 @@ const BillItemsEditModal: React.FC<Props> = ({ isOpen, onClose, bill, menuItems,
     setInventoryErrors([]);
     setSearchQuery('');
   }, [isOpen, fullBill]);
+
+  // حفظ تلقائي لمسودة الطلب الجديد مع كل تعديل — يُمسح عند نجاح الحفظ فقط
+  useEffect(() => {
+    if (!isOpen || !(fullBill as any)?.__isDraft) return;
+    try {
+      sessionStorage.setItem(
+        `mte:draftItems:${(fullBill as any)._id || (fullBill as any).id}`,
+        JSON.stringify(items)
+      );
+    } catch {}
+  }, [isOpen, fullBill, items]);
 
   useEffect(() => { searchInputRef.current?.focus(); }, [isOpen]);
   useEffect(() => () => { if (flashTimerRef.current) clearTimeout(flashTimerRef.current); }, []);
@@ -416,6 +443,22 @@ const BillItemsEditModal: React.FC<Props> = ({ isOpen, onClose, bill, menuItems,
       : getCategoriesForSection(activeSectionId).filter(c => String((c as any)._id || (c as any).id) === String(activeCategoryId));
     return cats.flatMap(cat => getItemsForCategory(String((cat as any)._id || (cat as any).id)));
   }, [searchQuery, activeSectionId, activeCategoryId, menuItems, getCategoriesForSection, getItemsForCategory]);
+
+  // الأصناف الأكثر طلبًا مؤخرًا (من الطلبات المحملة) — شريط إضافة سريعة أعلى القائمة
+  const favoriteItems = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const o of (contextOrders || []).slice(-400)) {
+      for (const it of o?.items || []) {
+        const id = String(it?.menuItem?._id || it?.menuItem?.id || it?.menuItem || '');
+        if (id) counts.set(id, (counts.get(id) || 0) + (Number(it.quantity) || 1));
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([id]) => menuItems.find((m: any) => String(m._id || m.id) === id))
+      .filter(Boolean) as MenuItem[];
+  }, [contextOrders, menuItems]);
 
   // flash logic
   useEffect(() => {
@@ -576,6 +619,7 @@ const BillItemsEditModal: React.FC<Props> = ({ isOpen, onClose, bill, menuItems,
         }
       }
 
+      try { sessionStorage.removeItem(`mte:draftItems:${(targetBill as any)._id || (targetBill as any).id}`); } catch {}
       onSuccess(finalBill);
       // حفظ ثم إدارة الدفع (فيها الدفع المقسوم) — تُفتح من الصفحة الأب
       if (shouldManage) {
@@ -613,6 +657,20 @@ const BillItemsEditModal: React.FC<Props> = ({ isOpen, onClose, bill, menuItems,
   const handleSaveAndPayFull = () => doSave({ shouldPrint: false, shouldPayFull: true });
   const handleSaveAndManage = () => doSave({ shouldPrint: false, shouldPayFull: false, shouldManage: true });
   const handleSaveAndPrepPrint = () => doSave({ shouldPrint: false, shouldPayFull: false, shouldPrepPrint: true });
+  // Ctrl/Cmd+S للحفظ السريع من داخل النافذة
+  const saveRef = useRef(handleSave);
+  saveRef.current = handleSave;
+  useEffect(() => {
+    if (!isOpen) return;
+    const handler = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        saveRef.current();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [isOpen]);
   const saveService = () => {
     const amount = Number(serviceAmount);
     if (!serviceName.trim() || !Number.isFinite(amount) || amount < 0) return;
@@ -949,6 +1007,24 @@ const BillItemsEditModal: React.FC<Props> = ({ isOpen, onClose, bill, menuItems,
                     type="text"
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
+                    onKeyDown={e => {
+                      // مسح باركود (ينتهي بـ Enter): مطابقة فورية بالباركود/SKU ثم الاسم الدقيق
+                      if (e.key !== 'Enter') return;
+                      const code = searchQuery.trim();
+                      if (!code) return;
+                      const byBarcode = menuItems.find((m: any) => m.isAvailable && (m.variants || []).some((v: any) => String(v.barcode || '') === code || String(v.sku || '') === code));
+                      if (byBarcode) {
+                        const v = ((byBarcode as any).variants || []).find((x: any) => String(x.barcode || '') === code || String(x.sku || '') === code);
+                        handleAddWithFlash(byBarcode, v?.size || null);
+                        setSearchQuery('');
+                        return;
+                      }
+                      const exact = menuItems.find((m: any) => m.isAvailable && !((m as any).variants?.length > 1) && String(m.name || '').trim().toLowerCase() === code.toLowerCase());
+                      if (exact) {
+                        handleAddWithFlash(exact);
+                        setSearchQuery('');
+                      }
+                    }}
                     placeholder={t('cafe.orderModal.searchPlaceholder')}
                     className={`w-full ${isRTL ? 'pr-8 pl-7' : 'pl-8 pr-7'} py-1.5 text-base rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:ring-1 focus:ring-orange-400 focus:border-orange-400 outline-none transition-all`}
                   />
@@ -959,6 +1035,23 @@ const BillItemsEditModal: React.FC<Props> = ({ isOpen, onClose, bill, menuItems,
                   )}
                 </div>
               </div>
+              {!searchQuery.trim() && favoriteItems.length > 0 && (
+                <div className="px-2 pb-1.5 flex-shrink-0 flex items-center gap-1.5 overflow-x-auto">
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap flex-shrink-0">
+                    <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                    {t('billEdit.favorites', 'الأكثر طلبًا')}
+                  </span>
+                  {favoriteItems.map((it: any) => (
+                    <button
+                      key={String(it._id || it.id)}
+                      onClick={() => handleAddWithFlash(it)}
+                      className="whitespace-nowrap px-2.5 py-1.5 min-h-[36px] rounded-lg text-xs font-bold bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/25 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-900/50 transition-colors flex-shrink-0"
+                    >
+                      {it.name} · {fmt((it.variants?.[0]?.price ?? it.price) || 0)}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="px-2 py-1 border-b border-gray-100 dark:border-gray-700 flex-shrink-0 flex items-center justify-between">
                   <p className="text-base font-semibold text-gray-400 dark:text-gray-500">
                     {searchQuery ? t('billEdit.searchResults') : (activeSectionCategories.find(c => (c._id || (c as any).id) === activeCategoryId)?.name || activeSections.find(s => s.id === activeSectionId)?.name || t('billEdit.menuTab'))}

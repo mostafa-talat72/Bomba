@@ -16,6 +16,10 @@ async function getSyncOverview(): Promise<ApiResponse<any>> {
   return apiClient.request('/sync/overview');
 }
 
+async function getSystemHealth(): Promise<ApiResponse<any>> {
+  return apiClient.request('/sync-status/system-health');
+}
+
 async function syncLanTime(): Promise<ApiResponse<any>> {
   return apiClient.request('/lan/time-sync', { method: 'POST' });
 }
@@ -41,6 +45,7 @@ async function setLanRole(patch: { eligible?: boolean; deviceClass?: 'fixed' | '
 export const syncApi = {
   runTypeAudit,
   getSyncOverview,
+  getSystemHealth,
   syncLanTime,
   setLanTimeSource,
   getLanRole,

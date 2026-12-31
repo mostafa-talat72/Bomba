@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { ShoppingCart, Search, X, Printer, CheckCircle, Table as TableIcon } from 'lucide-react';
+import { ShoppingCart, Search, X, Printer, CheckCircle, Table as TableIcon, Star } from 'lucide-react';
+import { useApp } from '../../context/AppContext';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../../context/LanguageContext';
 import type { MenuItem, MenuSection, MenuCategory, Order } from '../../services/api';
@@ -48,6 +49,7 @@ const OrderModal: React.FC<OrderModalProps> = ({
 }) => {
   const { t, i18n } = useTranslation();
   const { isRTL } = useLanguage();
+  const { orders: contextOrders } = useApp() as any;
   const [searchQuery, setSearchQuery] = useState('');
   // نص النسبة المحلي: يفصل العرض عن القيمة المحسوبة ليسمح بالكتابة الحرة
   // (مسح، كسور، أرقام جزئية) دون أن يعيد الـ render الكتابة فوق ما يُكتب.
@@ -123,6 +125,22 @@ const OrderModal: React.FC<OrderModalProps> = ({
       : getCategoriesForSection(activeSectionId).filter(c => c._id === activeCategoryId || c.id === activeCategoryId);
     return cats.flatMap(cat => getItemsForCategory(String(cat._id || cat.id)));
   }, [searchQuery, activeSectionId, activeCategoryId, menuItems, getCategoriesForSection, getItemsForCategory]);
+
+  // الأصناف الأكثر طلبًا مؤخرًا (من الطلبات المحملة) — شريط إضافة سريعة أعلى القائمة
+  const favoriteItems = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const o of (contextOrders || []).slice(-400)) {
+      for (const it of o?.items || []) {
+        const id = String(it?.menuItem?._id || it?.menuItem?.id || it?.menuItem || '');
+        if (id) counts.set(id, (counts.get(id) || 0) + (Number(it.quantity) || 1));
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([id]) => menuItems.find((m: any) => String(m._id || m.id) === id))
+      .filter(Boolean) as MenuItem[];
+  }, [contextOrders, menuItems]);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const itemRefsMap = useRef<Record<string, HTMLDivElement | null>>({});
@@ -340,6 +358,24 @@ const OrderModal: React.FC<OrderModalProps> = ({
                   type="text"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
+                  onKeyDown={e => {
+                    // مسح باركود (ينتهي بـ Enter): مطابقة فورية بالباركود/SKU ثم الاسم الدقيق
+                    if (e.key !== 'Enter') return;
+                    const code = searchQuery.trim();
+                    if (!code) return;
+                    const byBarcode = menuItems.find((m: any) => m.isAvailable && (m.variants || []).some((v: any) => String(v.barcode || '') === code || String(v.sku || '') === code));
+                    if (byBarcode) {
+                      const v = ((byBarcode as any).variants || []).find((x: any) => String(x.barcode || '') === code || String(x.sku || '') === code);
+                      handleAddWithFlash(byBarcode, v?.size || null);
+                      setSearchQuery('');
+                      return;
+                    }
+                    const exact = menuItems.find((m: any) => m.isAvailable && !((m as any).variants?.length > 1) && String(m.name || '').trim().toLowerCase() === code.toLowerCase());
+                    if (exact) {
+                      handleAddWithFlash(exact);
+                      setSearchQuery('');
+                    }
+                  }}
                   placeholder={t('cafe.orderModal.searchPlaceholder')}
                   className={`w-full ${isRTL ? 'pr-8 pl-7' : 'pl-8 pr-7'} py-1.5 text-base rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:ring-1 focus:ring-orange-400 focus:border-orange-400 outline-none transition-all`}
                 />
@@ -350,6 +386,24 @@ const OrderModal: React.FC<OrderModalProps> = ({
                 )}
               </div>
             </div>
+
+            {!searchQuery.trim() && favoriteItems.length > 0 && (
+              <div className="px-2 pb-1.5 flex-shrink-0 flex items-center gap-1.5 overflow-x-auto">
+                <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap flex-shrink-0">
+                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                  {t('billEdit.favorites', 'الأكثر طلبًا')}
+                </span>
+                {favoriteItems.map((it: any) => (
+                  <button
+                    key={String(it._id || it.id)}
+                    onClick={() => handleAddWithFlash(it)}
+                    className="whitespace-nowrap px-2.5 py-1.5 min-h-[36px] rounded-lg text-xs font-bold bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/25 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-900/50 transition-colors flex-shrink-0"
+                  >
+                    {it.name} · {fmt((it.variants?.[0]?.price ?? it.price) || 0)}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="px-2 py-1 border-b border-gray-100 dark:border-gray-700 flex-shrink-0 flex items-center justify-between">
               <p className="text-base font-semibold text-gray-400 dark:text-gray-500">

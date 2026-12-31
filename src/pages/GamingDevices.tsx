@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Gamepad2, Monitor, Play, Square, Users, Plus, Table as TableIcon, X, Edit, Trash2, Clock, Search } from 'lucide-react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { Gamepad2, Monitor, Play, Square, Users, Plus, Table as TableIcon, X, Edit, Trash2, Clock, Search, Trophy } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
@@ -128,6 +128,46 @@ const GamingDevices: React.FC<GamingDevicesProps> = ({ deviceType }) => {
   const { isRTL } = useLanguage();
   const { timezone, formatDateTime } = useOrganization();
   const { sessions, createSession, endSession, user, createDevice, updateDevice, deleteDevice, fetchBills, showNotification, tables, tableSections, fetchTables, fetchTableSections, fetchSessions, updateSessionStartTime, updateControllersPeriodTime, changeSessionTable, linkSessionToTable, unlinkTableFromSession } = useApp();
+
+  // تنبيه الجلسات الطويلة: جلسة نشطة تجاوزت 3 ساعات تُنبّه مرة واحدة لكل جلسة
+  const alertedLongSessionsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const check = () => {
+      const now = Date.now();
+      for (const s of sessions || []) {
+        if ((s as any).status !== 'active' || !(s as any).startTime) continue;
+        const sid = String((s as any)._id || (s as any).id || '');
+        if (!sid || alertedLongSessionsRef.current.has(sid)) continue;
+        const elapsed = now - new Date((s as any).startTime).getTime();
+        if (elapsed > 3 * 60 * 60 * 1000) {
+          alertedLongSessionsRef.current.add(sid);
+          const label = (s as any).deviceName || `${t('gaming.device', 'جهاز')} ${(s as any).deviceNumber ?? ''}`;
+          showNotification(t('gaming.longSessionAlert', `جلسة طويلة: ${label} تجاوزت 3 ساعات`), 'warning');
+        }
+      }
+    };
+    check();
+    const iv = setInterval(check, 30000);
+    return () => clearInterval(iv);
+  }, [sessions, showNotification, t]);
+
+  // أعلى الأجهزة دخلًا من الجلسات المنجزة المحمّلة
+  const topEarningDevices = useMemo(() => {
+    const map = new Map<string, { label: string; revenue: number; count: number }>();
+    for (const s of sessions || []) {
+      if ((s as any).status !== 'completed') continue;
+      const rev = Number((s as any).finalCost ?? (s as any).totalCost) || 0;
+      if (rev <= 0) continue;
+      const dev: any = (s as any).deviceId;
+      const key = String(dev?._id || dev || `${(s as any).deviceType || deviceType}:${(s as any).deviceNumber ?? ''}`);
+      const label = (s as any).deviceName || `${t('gaming.device', 'جهاز')} ${(s as any).deviceNumber ?? ''}`;
+      const cur = map.get(key) || { label, revenue: 0, count: 0 };
+      cur.revenue += rev;
+      cur.count += 1;
+      map.set(key, cur);
+    }
+    return [...map.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 5);
+  }, [sessions, deviceType, t]);
 
   // اسم قسم الطاولة (يميز الطاولات المكررة الرقم عبر الأقسام)
   const getTableSectionLabel = (table: any): string => {
@@ -1065,6 +1105,31 @@ const GamingDevices: React.FC<GamingDevicesProps> = ({ deviceType }) => {
       {/* Content */}
       {!isInitialLoading && !loadingError && (
         <>
+          {/* أعلى الأجهزة دخلًا */}
+          {topEarningDevices.length > 0 && (
+            <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-4 sm:p-5 shadow-sm mb-4 sm:mb-6">
+              <h3 className="flex items-center gap-2 text-base font-extrabold text-gray-900 dark:text-white mb-3">
+                <Trophy className="h-5 w-5 text-amber-500" />
+                {t('gaming.topEarningDevices', 'الأجهزة الأعلى دخلًا')}
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                {topEarningDevices.map((d, i) => (
+                  <div key={`${d.label}-${i}`} className="rounded-xl bg-gray-50 dark:bg-gray-700/60 border border-gray-100 dark:border-gray-600 px-3 py-2.5 text-center">
+                    <div className="text-xs font-bold text-gray-500 dark:text-gray-400 truncate">
+                      #{formatDecimal(i + 1, i18n.language)} {d.label}
+                    </div>
+                    <div className="text-base font-extrabold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                      {formatCurrency(d.revenue, i18n.language, organizationCurrency)}
+                    </div>
+                    <div className="text-[11px] text-gray-400">
+                      {formatDecimal(d.count, i18n.language)} {t('gaming.sessionsDone', 'جلسة')}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Devices Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-6">
             {devices.filter(d => d.type === deviceType).map((device) => {

@@ -2028,6 +2028,11 @@ billSchema.index({ status: 1, createdAt: -1 }); // Index for status-based querie
 // Text index for customer name search
 billSchema.index({ customerName: "text" });
 
+// فلتر المنيو + دليل العملاء: بحث بالهاتف (أساسي/توصيل) وبأصناف الفاتورة
+billSchema.index({ organization: 1, customerPhone: 1, createdAt: -1 });
+billSchema.index({ organization: 1, "deliveryInfo.phone": 1, createdAt: -1 });
+billSchema.index({ organization: 1, "itemPayments.menuItemId": 1 });
+
 // Shared helper: delete orders and sessions when a bill is deleted.
 // Tombstones the orders FIRST (before deleteMany) so polling/fullSync on any
 // device never resurrect them — this covers EVERY bill-delete path centrally,

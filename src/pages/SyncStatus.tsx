@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { RefreshCw, Server, Database, Wifi, ListOrdered, Activity, Save, Clock, Crown } from 'lucide-react';
+import { RefreshCw, Server, Database, Wifi, ListOrdered, Activity, Save, Clock, Crown, ShieldCheck } from 'lucide-react';
 import api from '../services/api';
 import { getLocaleFromLanguage } from '../utils/localeMapper';
 
@@ -14,6 +14,7 @@ const SyncStatus = () => {
   const [timeMsg, setTimeMsg] = useState<string | null>(null);
   const [lanRole, setLanRole] = useState<any>(null);
   const [roleBusy, setRoleBusy] = useState(false);
+  const [systemHealth, setSystemHealth] = useState<any>(null);
 
   const handleTimeSync = async () => {
     setTimeBusy(true);
@@ -45,6 +46,10 @@ const SyncStatus = () => {
     try {
       const rr: any = await (api as any).getLanRole?.();
       if (rr?.success) setLanRole({ role: rr.role, eligible: rr.eligible, deviceClass: rr.deviceClass, primary: rr.primary, peers: rr.peers });
+    } catch {}
+    try {
+      const sh: any = await (api as any).getSystemHealth?.();
+      if (sh?.success) setSystemHealth(sh.data);
     } catch {}
   }, []);
 
@@ -229,6 +234,45 @@ const SyncStatus = () => {
         <Card icon={<Activity className="h-5 w-5" />} title={t('syncStatus.healthTitle')} tone="bg-rose-100 text-rose-600 dark:bg-rose-900/30">
           <Row k={t('syncStatus.queueLagging')} v={q.isLagging ? '⚠️' : '✅'} ok={!q.isLagging} />
           <Row k={t('syncStatus.workerRunning')} v={w?.isRunning === false ? '⚠️' : '✅'} ok={w?.isRunning !== false} />
+        </Card>
+
+        <Card icon={<ShieldCheck className="h-5 w-5" />} title={t('syncStatus.systemHealthTitle', 'صحة النظام')} tone="bg-indigo-100 text-indigo-600 dark:bg-indigo-900/30">
+          {!systemHealth ? (
+            <p className="text-gray-500 text-sm">{t('syncStatus.checkingHealth', 'جارٍ فحص النظام…')}</p>
+          ) : (
+            <>
+              {(systemHealth.indexes || []).map((ix: any) => (
+                <Row
+                  key={ix.label}
+                  k={ix.label}
+                  latin
+                  v={ix.exists ? t('syncStatus.indexBuilt', 'مبني ✅') : t('syncStatus.indexMissing', 'غير مبني ⚠️')}
+                  ok={ix.exists}
+                />
+              ))}
+              <Row k={t('syncStatus.apiCallsHour', 'طلبات API (آخر ساعة)')} v={systemHealth.performance?.totalApiCalls ?? '—'} latin />
+              <Row
+                k={t('syncStatus.apiP95', 'زمن API p95')}
+                v={systemHealth.performance?.apiP95Ms != null ? `${Math.round(systemHealth.performance.apiP95Ms)}ms` : '—'}
+                latin
+                ok={systemHealth.performance?.apiP95Ms == null || systemHealth.performance.apiP95Ms < 1000}
+              />
+              <Row
+                k={t('syncStatus.lastBackupAge', 'عمر آخر نسخة')}
+                v={systemHealth.backupHealth?.lastBackupAge != null ? `${Math.round(systemHealth.backupHealth.lastBackupAge)} ${t('syncStatus.hours', 'ساعة')}` : '—'}
+                ok={!systemHealth.backupHealth?.stale}
+              />
+              {(systemHealth.slowRequests || []).slice(0, 3).map((s: any, i: number) => (
+                <div key={i} className="flex items-center justify-between gap-2">
+                  <span className="text-gray-500 dark:text-gray-400 truncate" title={s.endpoint}>{s.method ? `${s.method} ` : ''}{s.endpoint}</span>
+                  <span className="font-semibold font-mono text-amber-600 whitespace-nowrap" dir="ltr" data-digits="latin">{s.durationMs}ms</span>
+                </div>
+              ))}
+              {(systemHealth.slowRequests || []).length === 0 && (
+                <p className="text-xs text-gray-400">{t('syncStatus.noSlowRequests', 'لا طلبات بطيئة مسجلة')}</p>
+              )}
+            </>
+          )}
         </Card>
       </div>
     </div>
