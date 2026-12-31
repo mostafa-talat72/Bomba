@@ -1,4 +1,5 @@
 import type { UserNotificationPrefs } from '../services/api/users';
+import { safeGetJSON } from './safeStorage';
 
 export type ToastKind = 'order' | 'bill' | 'session' | 'table' | 'inventory' | 'system';
 
@@ -13,7 +14,7 @@ export const DEFAULT_NOTIF_PREFS: UserNotificationPrefs = {
 
 function readLocalSettings(): any {
   try {
-    return JSON.parse(localStorage.getItem('notificationSettings') || '{}');
+    return safeGetJSON<any>('notificationSettings', {});
   } catch {
     return {};
   }

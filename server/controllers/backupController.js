@@ -15,7 +15,12 @@ import {
     saveSecondaryBackupDir,
     checkBackupHealth,
     getBackupCatalog,
+    getBackupProgress,
+    getBackupDeviceLabel,
 } from "../utils/backup.js";
+
+// خنق مسار loopback (حماية القرص): بدء واحد كل 60 ثانية كحد أقصى
+let lastLocalRunAt = 0;
 
 // @desc    Create database backup
 // @route   POST /api/backup/create
@@ -26,7 +31,8 @@ export const createBackup = async (req, res) => {
         const password = typeof req.body?.password === "string" && req.body.password.length > 0
             ? req.body.password
             : undefined;
-        const result = await createDatabaseBackup(backupPath, password ? { password } : undefined);
+        const skipIfFreshMinutes = Number(req.body?.skipIfFreshMinutes) || 0;
+        const result = await createDatabaseBackup(backupPath, password ? { password, skipIfFreshMinutes } : { skipIfFreshMinutes });
         if (!result.success) {
             return res.status(500).json({
                 success: false,
@@ -76,11 +82,12 @@ export const getBackups = async (req, res) => {
 // @desc    Get backup settings (dir + last status)
 // @route   GET /api/backup/settings
 // @access  Private (Admin only)
+// ملاحظة: المسار خاص بهذا الجهاز الخادم (device) — كل آلة تُضبط على حدة.
 export const getBackupSettings = async (req, res) => {
     try {
         res.json({
             success: true,
-            data: { dir: await getBackupDir(), last: getLastBackupStatus() },
+            data: { dir: await getBackupDir(), last: getLastBackupStatus(), device: getBackupDeviceLabel() },
         });
     } catch (error) {
         res.status(500).json({
@@ -274,6 +281,51 @@ export const getBackupHealth = async (req, res) => {
             message: "فشل في فحص صحة النسخ الاحتياطية",
             error: error.message,
         });
+    }
+};
+
+// @desc    Live progress of the running backup (for the exit/logout progress bar)
+// @route   GET /api/backup/progress
+// @access  Private (any authenticated user)
+export const getBackupProgressEndpoint = async (req, res) => {
+    try {
+        res.json({ success: true, data: getBackupProgress() });
+    } catch (error) {
+        res.status(500).json({ success: false, message: "تعذر قراءة التقدم", error: error.message });
+    }
+};
+
+// @desc    Start a backup from this machine only (exit/logout when logged out)
+// @route   POST /api/backup/local/run
+// @access  Loopback only (guarded in routes) — no token needed
+export const localRunBackup = async (req, res) => {
+    try {
+        const now = Date.now();
+        if (now - lastLocalRunAt < 60000) {
+            return res.status(429).json({
+                success: false,
+                message: "طلب متكرر — انتظر قليلًا قبل إعادة المحاولة",
+                retryAfter: 60,
+            });
+        }
+        lastLocalRunAt = now;
+        const skipIfFreshMinutes = Number(req.body?.skipIfFreshMinutes) || 0;
+        // نار وانسَ: التقدم يُقرأ من GET /api/backup/local/progress
+        void createDatabaseBackup(undefined, { skipIfFreshMinutes }).catch(() => {});
+        res.json({ success: true, started: true, message: "بدأ إنشاء النسخة الاحتياطية" });
+    } catch (error) {
+        res.status(500).json({ success: false, message: "تعذر بدء النسخ الاحتياطي", error: error.message });
+    }
+};
+
+// @desc    Live progress for the loopback flow (no token)
+// @route   GET /api/backup/local/progress
+// @access  Loopback only (guarded in routes)
+export const localBackupProgress = async (req, res) => {
+    try {
+        res.json({ success: true, data: getBackupProgress() });
+    } catch (error) {
+        res.status(500).json({ success: false, message: "تعذر قراءة التقدم", error: error.message });
     }
 };
 

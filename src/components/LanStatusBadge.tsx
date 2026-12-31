@@ -47,12 +47,12 @@ const LanStatusBadge = () => {
     const nextMap = new Map(next.map((p) => [p.deviceId, p]));
     for (const [id, peer] of nextMap) {
       if (!prev.has(id)) {
-        pushToast('join', `تم اتصال جهاز: ${peer.name || 'جهاز آخر'} (${peer.ip}) — المزامنة لحظية الآن`);
+        pushToast('join', t('lan.peerJoined', { name: peer.name || t('lan.otherDevice'), ip: peer.ip }));
       }
     }
     for (const [id, peer] of prev) {
       if (!nextMap.has(id)) {
-        pushToast('leave', `انقطع جهاز: ${peer.name || 'جهاز آخر'} (${peer.ip}) — بياناتك محفوظة على هذا الجهاز`);
+        pushToast('leave', t('lan.peerLeft', { name: peer.name || t('lan.otherDevice'), ip: peer.ip }));
       }
     }
     knownPeersRef.current = nextMap;
@@ -149,9 +149,9 @@ const LanStatusBadge = () => {
           }`}
           title={
             peers.length > 0
-              ? `أجهزة متصلة عبر الشبكة المحلية (${peers.length}):\n` +
+              ? t('lan.peersTitle', { count: peers.length }) + '\n' +
                 peers.map((p) => `• ${p.name} (${p.ip}:${p.port})`).join('\n')
-              : 'لا توجد أجهزة أخرى على الشبكة المحلية — وصّل سلك Ethernet بين الجهازين'
+              : t('lan.noPeers')
           }
         >
           <span className="relative flex h-2 w-2">
@@ -165,8 +165,11 @@ const LanStatusBadge = () => {
           {peers.length > 0 ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
           <span>
             {peers.length > 0
-              ? `LAN: متصل • ${peers.length === 1 ? 'جهاز واحد' : `${peers.length} أجهزة`} (${peers[0].ip})`
-              : 'LAN: غير متصل'}
+              ? t('lan.connected', {
+                  label: peers.length === 1 ? t('lan.oneDevice') : t('lan.manyDevices', { count: peers.length }),
+                  ip: peers[0].ip,
+                })
+              : t('lan.disconnected')}
           </span>
           {role !== 'unknown' && (
             <span

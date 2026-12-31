@@ -16,7 +16,7 @@ describe('billAggregation - paidQuantity support', () => {
     const itemPayments = [
       {
         orderId: 'order1',
-        itemId: 'item1',
+        itemId: 'order1-0',
         itemName: 'Coffee',
         quantity: 5,
         paidQuantity: 3, // New field: 3 out of 5 paid
@@ -50,7 +50,7 @@ describe('billAggregation - paidQuantity support', () => {
     const itemPayments = [
       {
         orderId: 'order1',
-        itemId: 'item1',
+        itemId: 'order1-0',
         itemName: 'Tea',
         quantity: 3,
         // No paidQuantity field (old data)
@@ -85,7 +85,7 @@ describe('billAggregation - paidQuantity support', () => {
     const itemPayments = [
       {
         orderId: 'order1',
-        itemId: 'item1',
+        itemId: 'order1-0',
         itemName: 'Coffee',
         quantity: 5,
         paidQuantity: 2, // New system
@@ -96,7 +96,7 @@ describe('billAggregation - paidQuantity support', () => {
       },
       {
         orderId: 'order1',
-        itemId: 'item2',
+        itemId: 'order1-1',
         itemName: 'Tea',
         quantity: 3,
         // No paidQuantity (old system)
@@ -134,7 +134,7 @@ describe('billAggregation - paidQuantity support', () => {
     const itemPayments = [
       {
         orderId: 'order1',
-        itemId: 'item1',
+        itemId: 'order1-0',
         itemName: 'Juice',
         quantity: 4,
         paidQuantity: 0, // Nothing paid yet
@@ -173,7 +173,7 @@ describe('billAggregation - paidQuantity support', () => {
     const itemPayments = [
       {
         orderId: 'order1',
-        itemId: 'item1',
+        itemId: 'order1-0',
         itemName: 'Coffee',
         quantity: 3,
         paidQuantity: 2,
@@ -184,7 +184,7 @@ describe('billAggregation - paidQuantity support', () => {
       },
       {
         orderId: 'order2',
-        itemId: 'item2',
+        itemId: 'order2-0',
         itemName: 'Coffee',
         quantity: 2,
         paidQuantity: 1,

@@ -10,6 +10,7 @@ import { buildActivityToast } from '../utils/activityToast';
 import { isToastKindEnabled, isKitchenAlarmOn, isSmartAlertsOn } from '../utils/notificationPrefs';
 import { startKitchenAlarm, stopKitchenAlarm } from '../utils/kitchenAlarm';
 import { setDataActionsRef } from './dataActionsRef';
+import { safeGet, safeSet, safeSetJSON } from '../utils/safeStorage';
 
 const toArabicNumbers = (num: number | string): string => {
   const arabicNumbers = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
@@ -211,6 +212,8 @@ interface DataContextType {
   updateReportSettings: (settings: any) => Promise<boolean>;
   canManageReports: () => Promise<any>;
   sendReportNow: () => Promise<boolean>;
+  getReportDeliveryStatus: () => Promise<any>;
+  retryReportDelivery: (id: string) => Promise<any>;
 
   canManagePayroll: () => Promise<any>;
   updatePayrollPermissions: (permissions: any) => Promise<boolean>;
@@ -267,7 +270,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, []);
 
   const loadAndApplySettings = async (): Promise<void> => {
-    if (!user || !localStorage.getItem('token')) return;
+    if (!user || !safeGet('token')) return;
     if (isApplyingSettingsRef.current) return;
 
     try {
@@ -280,10 +283,10 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (theme) {
           if (theme === 'dark') {
             document.documentElement.classList.add('dark');
-            localStorage.setItem('darkMode', 'true');
+            safeSet('darkMode', 'true');
           } else if (theme === 'light') {
             document.documentElement.classList.remove('dark');
-            localStorage.setItem('darkMode', 'false');
+            safeSet('darkMode', 'false');
           } else if (theme === 'auto') {
             const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
             if (prefersDark) {
@@ -291,12 +294,12 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             } else {
               document.documentElement.classList.remove('dark');
             }
-            localStorage.setItem('darkMode', prefersDark.toString());
+            safeSet('darkMode', prefersDark.toString());
           }
         }
 
         if (language && window.i18n) {
-          localStorage.setItem('language', language);
+          safeSet('language', language);
 
           const rtlLanguages = ['ar', 'he', 'fa', 'ur', 'ps', 'yi', 'sd', 'ug', 'dv', 'ku'];
           const isRTL = rtlLanguages.includes(language);
@@ -314,8 +317,8 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const orgResponse = await api.getOrganization();
       if (orgResponse.success && orgResponse.data) {
         const { currency, timezone } = orgResponse.data;
-        if (currency) localStorage.setItem('organizationCurrency', currency);
-        if (timezone) localStorage.setItem('organizationTimezone', timezone);
+        if (currency) safeSet('organizationCurrency', currency);
+        if (timezone) safeSet('organizationTimezone', timezone);
       }
     } catch (error) {
       console.error('loadAndApplySettings: Error loading and applying settings:', error);
@@ -1728,6 +1731,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         return response.data;
       }
       if (didOptimistic) setBills(snapshot);
+      showNotification((response as any)?.message || t('toast.bill.paymentError'), 'error');
       return null;
     } catch (error: unknown) {
       if (didOptimistic) setBills(snapshot);
@@ -1813,6 +1817,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         return response.data;
       }
       if (didOptimistic) setBills(snapshot);
+      showNotification((response as any)?.message || t('toast.bill.partialPaymentError'), 'error');
       return null;
     } catch (error: unknown) {
       if (didOptimistic) setBills(snapshot);
@@ -1838,6 +1843,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         return response.data;
       }
       if (didOptimistic) setBills(snapshot);
+      showNotification((response as any)?.message || t('toast.bill.partialPaymentError'), 'error');
       return null;
     } catch (e: unknown) { if (didOptimistic) setBills(snapshot); const err = e as { message?: string }; showNotification(err.message || t('toast.bill.partialPaymentError'), 'error'); return null; }
   };
@@ -1858,6 +1864,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         return response.data;
       }
       if (didOptimistic) setBills(snapshot);
+      showNotification((response as any)?.message || t('toast.bill.partialPaymentError'), 'error');
       return null;
     } catch (e: unknown) { if (didOptimistic) setBills(snapshot); const err = e as { message?: string }; showNotification(err.message || t('toast.bill.partialPaymentError'), 'error'); return null; }
   };
@@ -1878,6 +1885,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         return response.data;
       }
       if (didOptimistic) setBills(snapshot);
+      showNotification((response as any)?.message || t('toast.bill.partialPaymentError'), 'error');
       return null;
     } catch (e: unknown) { if (didOptimistic) setBills(snapshot); const err = e as { message?: string }; showNotification(err.message || t('toast.bill.partialPaymentError'), 'error'); return null; }
   };
@@ -2706,7 +2714,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
     if (globalSocketRef.current) return;
     const socketUrl = API_BASE_URL.replace(/\/api\/?$/, '');
-    const token = localStorage.getItem('token') || undefined;
+    const token = safeGet('token') || undefined;
     const socket: Socket = io(socketUrl, {
       auth: { token },
       path: '/socket.io/',
@@ -3663,7 +3671,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const updateNotificationSettings = async (settingsData: any): Promise<boolean> => {
     try {
-      localStorage.setItem('notificationSettings', JSON.stringify(settingsData));
+      safeSetJSON('notificationSettings', settingsData);
 
       const response = await api.updateNotificationSettings(settingsData);
       if (response.success) {
@@ -3897,8 +3905,35 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   };
 
-  const canManagePayroll = async (): Promise<any> => {
+  const getReportDeliveryStatus = async (): Promise<any> => {
     try {
+      const response = await api.getReportDeliveryStatus();
+      return response.success ? response.data : null;
+    } catch (error) {
+      return null;
+    }
+  };
+
+  const retryReportDelivery = async (id: string): Promise<any> => {
+    try {
+      const response = await api.retryReportDelivery(id);
+      if (response.success) {
+        const status = response.data?.status;
+        showNotification(
+          response.message || t('toast.report.sent'),
+          status === 'sent' ? 'success' : status === 'pending' || status === 'partial' ? 'info' : 'error'
+        );
+      } else {
+        showNotification(response.message || t('toast.report.sendError'), 'error');
+      }
+      return response;
+    } catch (error) {
+      showNotification(t('toast.report.sendError'), 'error');
+      return null;
+    }
+  };
+
+  const canManagePayroll = async (): Promise<any> => {    try {
       const response: any = await api.canManagePayroll();
       if (response.success) return response.data ?? response;
       else return { canManage: false, isOwner: false };
@@ -4071,6 +4106,8 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     updateReportSettings,
     canManageReports,
     sendReportNow,
+    getReportDeliveryStatus,
+    retryReportDelivery,
     canManagePayroll,
     updatePayrollPermissions,
   };

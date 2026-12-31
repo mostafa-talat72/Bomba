@@ -5,6 +5,7 @@
   },
   "common": {
     "save": "حفظ",
+    "listSeparator": "، ",
     "cancel": "إلغاء",
     "delete": "حذف",
     "edit": "تعديل",
@@ -74,7 +75,20 @@
     "quantity": "x{{count}}",
     "elapsedMinutes": "{{minutes}} د",
     "elapsedHours": "{{hours}}س {{minutes}}د",
-    "refresh": "تحديث"
+    "age": {
+      "seconds": "{{n}}ث",
+      "minutes": "{{n}}د",
+      "hours": "{{n}}س",
+      "days": "{{n}}ي",
+      "weeks": "{{n}}أ",
+      "months": "{{n}}ش"
+    },
+    "refresh": "تحديث",
+    "optional": "اختياري",
+    "select": "اختر",
+    "retry": "إعادة المحاولة",
+    "reload": "إعادة تحميل",
+    "sending": "جاري الإرسال..."
   },
   "nav": {
     "dashboard": "لوحة التحكم",
@@ -218,7 +232,9 @@
     "phone": "رقم الهاتف",
     "phonePlaceholder": "أدخل رقم الهاتف (مثال: 01012345678)",
     "phoneInvalid": "صيغة رقم الهاتف المصري غير صحيحة",
-    "phoneTaken": "رقم الهاتف هذا مسجل بالفعل"
+    "phoneTaken": "رقم الهاتف هذا مسجل بالفعل",
+    "searchLanguages": "ابحث عن لغة",
+    "noLanguagesFound": "لا توجد لغات مطابقة"
   },
   "roles": {
     "admin": "مدير",
@@ -1504,7 +1520,58 @@
       "sectionDeletedSuccess": "تم حذف القسم بنجاح",
       "categoryAddedSuccess": "تم إضافة الفئة بنجاح",
       "categoryUpdatedSuccess": "تم تحديث الفئة بنجاح",
-      "categoryDeletedSuccess": "تم حذف الفئة بنجاح"
+      "categoryDeletedSuccess": "تم حذف الفئة بنجاح",
+      "sizeNameRequired": "اسم الحجم مطلوب",
+      "saveError": "فشل الحفظ",
+      "mergeMaxItems": "تجاوزت الحد الأقصى لأصناف الدمج",
+      "mergeDifferentCategories": "لا يمكن دمج أصناف من تصنيفات مختلفة",
+      "mergeCountInvalid": "عدد غير صالح للدمج",
+      "mergeNameRequired": "اسم الصنف المدمج مطلوب",
+      "mergeSuccess": "تم الدمج بنجاح",
+      "mergeError": "فشل الدمج"
+    },
+    "availableRawMaterials": "مادة خام متاحة",
+    "defaultSize": "الحجم الافتراضي",
+    "merge": {
+      "sizes": {
+        "small": "صغير",
+        "medium": "وسط",
+        "large": "كبير",
+        "family": "عائلي"
+      },
+      "needOneMore": "اختر صنفًا آخر على الأقل للدمج",
+      "ready": "جاهز للدمج",
+      "maxReached": "تم بلوغ الحد الأقصى للدمج",
+      "mergeAsSizes": "دمج كأحجام",
+      "dialogSubtitle": "ادمج عدة أصناف في صنف واحد بأحجام متعددة",
+      "snapshotNote": "ملاحظة: تُحفظ نسخة من البيانات الحالية قبل الدمج",
+      "mergedNameLabel": "اسم الصنف المدمج",
+      "categoryNote": "اختر التصنيف المناسب للصنف المدمج",
+      "sizeHeader": "الحجم",
+      "fromItemHeader": "من الصنف",
+      "deleteWarning": "سيتم حذف الأصناف التالية واستبدالها بالصنف المدمج:",
+      "merging": "جارٍ الدمج...",
+      "confirm": "تأكيد الدمج",
+      "selectedCount": "{{total}} أصناف محددة",
+      "keepCheapest": "سيتم الاحتفاظ بالصنف الأقل سعرًا: {{name}}"
+    },
+    "variantsTitle": "الأحجام والأسعار",
+    "variantSize": "الحجم",
+    "sizePlaceholder": "مثال: وسط",
+    "sizeExists": "الحجم موجود بالفعل",
+    "sizeNameRequired": "يجب إدخال اسم الحجم لكل صف",
+    "sizePriceRequired": "يجب إدخال سعر صحيح لكل حجم",
+    "optionalFields": "حقول اختيارية: SKU / باركود",
+    "optionalPlaceholder": "اختياري",
+    "barcode": "باركود",
+    "customSizePlaceholder": "اسم حجم مخصص (مثال: سبيشيال)",
+    "sizesHelp": "يمكنك إضافة 4 أحجام افتراضية أو أي اسم مخصص. كل حجم له سعر مختلف.",
+    "sizes": {
+      "normal": "عادي",
+      "small": "صغير",
+      "medium": "وسط",
+      "large": "كبير",
+      "family": "عائلي"
     }
   },
   "reports": {
@@ -1763,7 +1830,10 @@
       "dateRange": "من {{start}} إلى {{end}}",
       "printDate": "تاريخ الطباعة",
       "footer": "تم إنشاء هذا التقرير بواسطة نظام MTE Systems - جميع الحقوق محفوظة © {{year}}"
-    }
+    },
+    "exportPDFHint": "تصدير التقرير الشامل كملف PDF",
+    "exporting": "جارٍ التصدير…",
+    "exportExcelHint": "تصدير التقرير الشامل كملف Excel"
   },
   "settings": {
     "title": "الإعدادات",
@@ -1989,7 +2059,8 @@
         "enable": "تفعيل الخصم الثابت",
         "defaultPercentage": "النسبة الافتراضية (%)",
         "maxCap": "سقف أقصى للخصم (جنيه)",
-        "sectionOverrides": "نسب خاصة بالقسم (0 = يستخدم الافتراضي)"
+        "sectionOverrides": "نسب خاصة بالقسم (0 = يستخدم الافتراضي)",
+        "noCapPlaceholder": "0 = بدون سقف"
       },
       "workingHours": {
         "title": "مواقيت العمل",
@@ -2084,6 +2155,23 @@
         "sendNow": "إرسال التقرير الآن",
         "sending": "جاري الإرسال...",
         "saveSettings": "حفظ إعدادات التقارير",
+        "deliveryTitle": "حالة تسليم التقارير",
+        "deliveryOnline": "متصل بخادم البريد",
+        "deliveryOffline": "لا يوجد اتصال بالإنترنت — ستتم إعادة المحاولة تلقائيًا",
+        "deliveryPendingCount": "{{count}} تقرير في الانتظار",
+        "deliveryRefresh": "تحديث",
+        "deliveryRetryNow": "إعادة المحاولة الآن",
+        "deliveryNoJobs": "لا توجد تقارير معلّقة — كل التقارير تم تسليمها",
+        "deliveryDaily": "التقرير اليومي",
+        "deliveryMonthly": "التقرير الشهري",
+        "deliveryStatusSent": "تم الإرسال",
+        "deliveryStatusPending": "في الانتظار",
+        "deliveryStatusPartial": "نجاح جزئي",
+        "deliveryStatusFailed": "فشل",
+        "deliveryStatusExpired": "انتهت الصلاحية",
+        "deliveryRecipients": "المستلمون",
+        "deliveryNextRetry": "المحاولة القادمة",
+        "deliveryErrorExpired": "انتهت صلاحية التقرير قبل إتمام إرساله",
         "noPermission": "لا توجد صلاحية",
         "noPermissionMessage": "ليس لديك صلاحية لإدارة إعدادات التقارير. يرجى التواصل مع صاحب المنشأة.",
         "scopeTitle": "تخصيص التقرير",
@@ -2394,7 +2482,9 @@
         "copyPerSectionBillDeliveryDesc": "تحديد طابعات النسخ الإضافية لكل قسم على حدة (لفواتير الدليفري)",
         "copyPerSectionConsumptionTitle": "نسخ كل قسم (تقرير الاستهلاك)",
         "copyPerSectionConsumptionDesc": "تحديد طابعات النسخ الإضافية لكل قسم على حدة (لتقرير الاستهلاك)",
-        "defaultPrinterDesc": "تُستخدم عند عدم توجيه المستند أو النسخة لطابعة محددة."
+        "defaultPrinterDesc": "تُستخدم عند عدم توجيه المستند أو النسخة لطابعة محددة.",
+        "myDevice": "طابعتي",
+        "myDeviceDesc": "إعدادات الطباعة الخاصة بهذا الجهاز فقط"
       },
       "saveSettings": "حفظ الإعدادات",
       "saveAllSettings": "تم حفظ جميع الإعدادات بنجاح",
@@ -2481,7 +2571,11 @@
         "ask": "إنشاء طلب دليفري جديد بهذا الرقم؟",
         "create": "إنشاء دليفري",
         "ignore": "تجاهل"
-      }
+      },
+      "appQrShow": "إظهار باركود التطبيق (بورت السيرفر)",
+      "browserQrTitle": "للمتصفح (موبايل/تابلت)",
+      "appQrTitle": "للتطبيق فقط — امسحه من داخل التطبيق",
+      "appQrHint": "يُدخل عنوان السيرفر في التطبيق مباشرة — لا تفتحه في المتصفح"
     },
     "devices": {
       "title": "الأجهزة المتصلة",
@@ -2551,8 +2645,12 @@
       "downloadTitle": "تنزيل الملف لنقله لجهاز آخر عبر فلاشة",
       "restore": "استعادة",
       "restoring": "جاري الاستعادة...",
-      "restoreWarn": "تنبيه: الاستعادة تستبدل قاعدة البيانات الحالية بالكامل (يتم أخذ نسخة أمان تلقائياً أولاً)"
-    }
+      "restoreWarn": "تنبيه: الاستعادة تستبدل قاعدة البيانات الحالية بالكامل (يتم أخذ نسخة أمان تلقائياً أولاً)",
+      "perDeviceNote": "هذا المسار خاص بهذا الجهاز الخادم فقط — كل آلة تُضبط على حدة حسب أقسامها."
+    },
+    "tabsLabel": "أقسام الإعدادات",
+    "logoAlt": "شعار",
+    "developerCredit": "تم تصميم وتطوير هذا النظام بواسطة المهندس مصطفى طلعت للحلول البرمجية"
   },
   "gaming": {
     "playstation": {
@@ -2732,7 +2830,12 @@
       "refresh": "تحديث البيانات",
       "print": "طباعة",
       "export": "تصدير التقرير",
-      "retry": "إعادة المحاولة"
+      "retry": "إعادة المحاولة",
+      "exportPdfHint": "تصدير تقرير الاستهلاك كملف PDF",
+      "exporting": "جارٍ التصدير…",
+      "exportPdf": "تصدير PDF",
+      "exportExcelHint": "تصدير تقرير الاستهلاك كملف Excel",
+      "exportExcel": "تصدير Excel"
     },
     "dateRange": {
       "title": "نطاق التقرير",
@@ -2814,7 +2917,13 @@
       "thankYou": "شكراً لكم",
       "footer": " تصميم وتطوير <strong style=\"font-weight:650\">م. مصطفى طلعت للحلول البرمجية</strong><br>01116626164",
       "printButton": "طباعة التقرير"
-    }
+    },
+    "logoutPrintPrompt": "هل تريد طباعة تقرير الاستهلاك قبل تسجيل الخروج؟",
+    "logoutLoadingData": "جاري جلب بيانات تقرير الاستهلاك...",
+    "logoutPrinting": "جاري طباعة تقرير الاستهلاك...",
+    "logoutPleaseWait": "برجاء الانتظار حتى انتهاء الطباعة",
+    "hoursShort": "س",
+    "minutesShort": "د"
   },
   "orderPrint": {
     "chooseSections": "اختيار أقسام الطلب للطباعة",
@@ -2906,7 +3015,8 @@
     "billNumber": "فاتورة",
     "fulfillmentType": "النوع",
     "user": "الكاشير",
-    "customerAddress": "عنوان العميل"
+    "customerAddress": "عنوان العميل",
+    "deliveryFee": "رسوم التوصيل"
   },
   "inventory": {
     "title": "المخزون",
@@ -3272,7 +3382,10 @@
     "markDelivered": "تم التوصيل",
     "newOrder": "طلب جديد!",
     "allSections": "جميع الأقسام",
-    "unknownSection": "قسم غير محدد"
+    "unknownSection": "قسم غير محدد",
+    "statusChangeFailed": "فشل تغيير الحالة",
+    "sectionActionFailed": "فشل الإجراء على القسم",
+    "autoCompleteFailed": "فشل الإتمام التلقائي"
   },
   "warehouse": {
     "title": "المخزن الرئيسي",
@@ -3660,14 +3773,19 @@
         "salaryRequired": "الرجاء إدخال الراتب",
         "wageRequired": "الرجاء إدخال الأجر"
       },
-      "compensation": "التعويضات",
+      "compensation": {
+        "perMonth": "شهريًا",
+        "perDay": "يوميًا",
+        "perHour": "ساعيًا"
+      },
       "empty": "لا يوجد موظفين",
       "editEmployee": "تعديل بيانات الموظف",
       "address": "العنوان",
       "personalInfo": "المعلومات الشخصية",
       "employmentInfo": "بيانات التوظيف",
       "wageInCurrency": "الأجر بالجنيه",
-      "salaryInCurrency": "الراتب بالجنيه"
+      "salaryInCurrency": "الراتب بالجنيه",
+      "compensationTitle": "التعويضات"
     },
     "pendingAdvances": {
       "title": "طلبات السلف المعلقة",
@@ -3797,7 +3915,8 @@
       "repaymentMethods": {
         "full": "دفعة واحدة",
         "installments": "أقساط شهرية"
-      }
+      },
+      "editAdvance": "تعديل السلفة"
     },
     "payrollHistory": {
       "title": "سجل الرواتب",
@@ -3894,7 +4013,8 @@
       "deductionType": "نوع الخصم",
       "deductionReason": "سبب الخصم...",
       "amountWillBeDeducted": "سيتم خصم المبلغ من مرتب الموظف",
-      "editDeduction": "تعديل الخصم"
+      "editDeduction": "تعديل الخصم",
+      "employee": "الموظف"
     },
     "bonusManagement": {
       "title": "إدارة المكافآت",
@@ -4031,7 +4151,8 @@
           "title": "حدد أوقات الحضور والانصراف لكل يوم:",
           "day": "اليوم",
           "of": "من"
-        }
+        },
+        "datesRequired": "التواريخ مطلوبة"
       },
       "card": {
         "day": "اليوم",
@@ -4060,7 +4181,13 @@
         "deleteError": "فشل في حذف السجل",
         "error": "فشل في تسجيل الحضور",
         "daysRequired": "الرجاء اختيار الأيام",
-        "statusRequired": "الرجاء اختيار الحالة"
+        "statusRequired": "الرجاء اختيار الحالة",
+        "timesError": "خطأ في الأوقات المدخلة",
+        "duplicateDates": "تواريخ مكررة",
+        "extraDates": "تواريخ زائدة",
+        "allFailed": "فشلت جميع العمليات",
+        "unassignedDates": "التواريخ التالية غير معينة لأي مجموعة: {{dates}}",
+        "partialFailure": "تم الحفظ لكن فشل {{count}} سجل"
       },
       "confirmDelete": {
         "title": "تأكيد الحذف",
@@ -4094,7 +4221,10 @@
       "day": "اليوم",
       "groups": "المجموعات",
       "group": "المجموعة",
-      "selectDaysRequired": "اختر الأيام *"
+      "selectDaysRequired": "اختر الأيام *",
+      "selectDate": "اختر التاريخ",
+      "editAttendance": "تعديل الحضور",
+      "excused": "بعذر"
     },
     "payrollSummary": {
       "title": "كشف المصروفات الشامل",
@@ -4535,7 +4665,10 @@
       "empty": {
         "title": "لا توجد كشوف رواتب",
         "description": "لم يتم إنشاء أي كشوف رواتب بعد"
-      }
+      },
+      "carryOriginal": "المبلغ الأصلي",
+      "carryDeducted": "المبلغ المخصوم",
+      "carryDeductionsTitle": "الاستقطاعات المرحلة"
     }
   },
   "appContext": {
@@ -4913,10 +5046,28 @@
     "payroll": {
       "permissionsUpdated": "تم تحديث صلاحيات المرتبات",
       "permissionsError": "فشل تحديث صلاحيات المرتبات"
+    },
+    "callDelivery": {
+      "answerOpening": "📞 جارٍ الرد على {{number}} وفتح الدليفري",
+      "received": "✅ استلم الجهاز الرئيسي الطلب",
+      "serverUnreachable": "تعذر الاتصال بالسيرفر — تحقق من الشبكة",
+      "sendFailed": "تعذر الإرسال للجهاز الرئيسي",
+      "noAck": "📤 أُرسل بلا تأكيد من السيرفر — تحقق من الرئيسي والسيرفر",
+      "sending": "📤 جارٍ الإرسال للجهاز الرئيسي...",
+      "incomingCall": "📞 مكالمة واردة من {{number}} — تاب دليفري جديد"
+    },
+    "printer": {
+      "autoDetected": "تم اكتشاف الطابعة تلقائيًا: {{name}}",
+      "multipleFound": "تم العثور على {{count}} طابعات متصلة، يرجى اختيار واحدة"
+    },
+    "reports": {
+      "loadedWithErrors": "تم تحميل التقارير مع {{count}} أخطاء"
     }
   },
   "notificationCenter": {
     "title": "الإشعارات",
+    "orderLabel": "الطلب",
+    "billLabel": "الفاتورة",
     "markAllAsRead": "تحديد الكل كمقروء",
     "close": "إغلاق",
     "soundOn": "تشغيل الصوت",
@@ -5113,7 +5264,8 @@
     "NETWORK_ERROR": "لا يمكن الاتصال بالسيرفر. تأكد من أن السيرفر يعمل وأن لديك اتصال بالإنترنت.",
     "SERVER_ERROR": "حدث خطأ في السيرفر. يرجى المحاولة لاحقاً.",
     "VALIDATION_ERROR": "البيانات المدخلة غير صحيحة.",
-    "UNKNOWN_ERROR": "حدث خطأ غير متوقع."
+    "UNKNOWN_ERROR": "حدث خطأ غير متوقع.",
+    "pdfExportFailed": "فشل تصدير PDF"
   },
   "soldItems": {
     "title": "الأصناف المباعة",
@@ -5224,7 +5376,8 @@
       "dine_in": "طاولة",
       "takeaway": "تيك أوي",
       "delivery": "دليفري"
-    }
+    },
+    "updatedGeneric": "تم تحديث البيانات"
   },
   "notifPrefs": {
     "title": "إشعارات المستخدم",
@@ -5454,7 +5607,24 @@
       "print": "طباعة",
       "pdf": "PDF",
       "action": "رمز QR"
-    }
+    },
+    "occupiedWarning": {
+      "confirmClose": "توجد طاولات مشغولة، هل تريد الإغلاق؟"
+    },
+    "stayOpen": "البقاء",
+    "confirmCloseWithOccupied": "هل تريد فعلاً إغلاق التطبيق؟ قد تفقد البيانات غير المحفوظة.",
+    "confirmLogoutWithOccupied": "هل تريد فعلاً تسجيل الخروج؟ ستبقى الطاولات مشغولة.",
+    "confirmCloseWithUnpaid": "هل تريد فعلاً إغلاق التطبيق؟ توجد طلبات غير مدفوعة بالكامل.",
+    "confirmLogoutWithUnpaid": "هل تريد فعلاً تسجيل الخروج؟ توجد طلبات غير مدفوعة بالكامل.",
+    "unpaidDeliveryCount": "دليفري غير مدفوع: {{count}}",
+    "unpaidTakeawayCount": "تيك أوي غير مدفوع: {{count}}",
+    "occupiedWarningLogout": "هناك طاولات مشغولة. لن يتم إنهاء الجلسات تلقائياً.",
+    "occupiedWarningClose": "هناك طاولات مشغولة. قد تفقد البيانات غير المحفوظة.",
+    "unpaidOrdersWarning": "هناك طلبات دليفري أو تيك أوي غير مدفوعة بالكامل.",
+    "occupiedTablesWarning": "تحذير: طاولات مشغولة",
+    "unpaidOrdersTitle": "تحذير: طلبات غير مدفوعة",
+    "occupiedTablesInfo": "تلميح: يمكنك إغلاق الطاولات المشغولة من صفحة الطاولات أولاً ثم تسجيل الخروج.",
+    "occupiedTablesInfoClose": "تلميح: يمكنك إنهاء حساب الطاولات المشغولة من صفحة الطاولات أولاً ثم إغلاق التطبيق."
   },
   "billCard": {
     "actions": "إجراءات",
@@ -5596,7 +5766,8 @@
     "pendingBadge": "قيد المراجعة",
     "accept": "قبول",
     "edit": "تعديل",
-    "reject": "رفض"
+    "reject": "رفض",
+    "newRequest": "طلب عميل جديد"
   },
   "payment": {
     "amountsSection": "المبالغ",
@@ -5824,6 +5995,7 @@
       "searchFailed": "فشل البحث",
       "phoneAddressRequired": "رقم الهاتف والعنوان مطلوبان",
       "collectedSuccess": "تم التحصيل",
+      "collectFailed": "فشل التحصيل",
       "invalidAmount": "مبلغ غير صالح",
       "discountFailed": "فشل تطبيق الخصم",
       "openBillFailed": "تعذر فتح الفاتورة",
@@ -5961,5 +6133,361 @@
       "confirm": "إغلاق",
       "cancel": "إلغاء"
     }
+  },
+  "filterControls": {
+    "title": "خيارات التصفية",
+    "tabPeriod": "الفترة",
+    "tabDaily": "يومي",
+    "tabMonthly": "شهري",
+    "tabYearly": "سنوي",
+    "periodToday": "اليوم",
+    "periodYesterday": "أمس",
+    "periodLast7": "آخر 7 أيام",
+    "periodThisMonth": "هذا الشهر",
+    "periodThisYear": "هذه السنة",
+    "selectDate": "اختر التاريخ",
+    "month": "الشهر",
+    "year": "السنة",
+    "dateRange": "النطاق الزمني: {{dateRangeLabel}}"
+  },
+  "mobile": {
+    "pair": {
+      "title": "ربط الهاتف بالجهاز الرئيسي",
+      "desc": "امسح باركود الربط من شاشة الجهاز الرئيسي (بطاقة ربط الهاتف)",
+      "scan": "مسح الباركود",
+      "or": "أو",
+      "save": "حفظ واتصال",
+      "invalid": "رابط غير صالح — مثال: http://192.168.1.50:5000",
+      "scanFailed": "تعذر المسح — أدخل العنوان يدويًا",
+      "unreachable": "السيرفر لا يرد على هذا العنوان — تأكد من نفس الواي فاي وأن البورت 5000 وأن البرنامج يعمل على الرئيسي",
+      "blocked": "السيرفر موجود لكنه يرفض اتصال التطبيق — أعد تشغيل برنامج الرئيسي (تحديث أمني) ثم أعد المحاولة",
+      "cameraDenied": "تم رفض إذن الكاميرا — فعّله من إعدادات الهاتف ثم أعد المحاولة",
+      "noPlayServices": "تعذر تشغيل الماسح (خدمات جوجل/الإنترنت) — أدخل العنوان يدويًا من البطاقة الخضراء"
+    },
+    "callDelivery": {
+      "section": "مكالمات الدليفري (تطبيق الهاتف فقط)",
+      "toggle": "تنبيه إنشاء دليفري عند ورود مكالمة",
+      "hint": "عند رنين الهاتف والتطبيق مفتوح سيُقترح إنشاء طلب دليفري برقم المتصل — وأنت تكمل الباقي.",
+      "searching": "جارٍ البحث عن بيانات المتصل...",
+      "knownCustomer": "عميل مسجل",
+      "unknownCustomer": "رقم جديد — سيُسجل كعميل جديد",
+      "title": "مكالمة واردة 📞",
+      "ask": "إنشاء دليفري جديد بهذا الرقم؟",
+      "create": "إنشاء دليفري",
+      "ignore": "تجاهل",
+      "persistentProtection": "🛡️ الحماية الدائمة: تعمل الميزة حتى بعد إغلاق التطبيق بالسحب (خدمة أمامية + تنبيه ملء الشاشة) — الإيقاف من هذا المفتاح فقط.",
+      "rationaleTitle": "📋 لماذا يحتاج التطبيق هذين الإذنين؟",
+      "rationalePhone": "• الهاتف: ليشعر بلحظة الرنين فقط.",
+      "rationaleCallLog": "• سجل المكالمات: لقراءة رقم المتصل واقتراحه في طلب الدليفري.",
+      "rationaleAnswer": "• الرد على المكالمات: للرد التلقائي لحظة ضغط «إنشاء دليفري».",
+      "rationaleNotifications": "• الإشعارات: لتنبيه ملء الشاشة وإيقاظ الشاشة المقفلة.",
+      "rationaleNoRecording": "لا تسجيل ولا تنصت — الرقم يُستخدم لملء الطلب فقط.",
+      "acceptRationale": "فهمت — اطلب الأذونات وفعّل التنبيه",
+      "permPhone": "📞 إذن الهاتف (رصد الرنين)",
+      "permCallLog": "📒 إذن سجل المكالمات (رقم المتصل)",
+      "permAnswer": "📲 إذن الرد التلقائي (الرد عند الإنشاء)",
+      "permNotifications": "🔔 إذن الإشعارات (التنبيه والشاشة المقفلة)",
+      "request": "طلب",
+      "granted": "✅ ممنوح",
+      "unsupportedVersion": "📵 غير مدعوم (أقل من أندرويد 8)",
+      "notRequested": "⏳ لم يُطلب",
+      "denied": "❌ مرفوض",
+      "extrasTitle": "⚙️ إعدادات مساعدة (اختيارية)",
+      "batteryLabel": "🔋 بطارية غير مقيدة",
+      "batteryUnrestricted": "✅ مفعّلة",
+      "batteryRestricted": "⏳ مقيدة",
+      "requestBattery": "طلب عدم تقييد البطارية",
+      "overlayLabel": "🪟 الظهور فوق التطبيقات",
+      "overlayGranted": "✅ ممنوح",
+      "overlayNotGranted": "⏳ غير ممنوح",
+      "grantOverlay": "منح الظهور فوق التطبيقات",
+      "openSettings": "⚙️ فتح إعدادات التطبيق لمنح الإذن المرفوض",
+      "testNow": "📞 تجربة التنبيه الآن",
+      "status": {
+        "nativeMissing": "❌ الإضافة الأصلية غير موجودة — أعد تثبيت التطبيق من أحدث APK",
+        "activating": "⏳ جارٍ تفعيل مستمع المكالمات...",
+        "active": "✅ مستمع المكالمات نشط",
+        "failed": "❌ فشل التفعيل: {{reason}}",
+        "requestingPermission": "⏳ طلب الإذن ({{alias}})...",
+        "permissionGranted": "✅ تم منح الإذن ({{alias}})",
+        "permissionDenied": "⚠️ لم يظهر حوار النظام أو رُفض — الإذن مرفوض نهائيًا: استخدم زر الإعدادات بالأسفل",
+        "testSent": "📞 أُرسلت مكالمة تجريبية — إن ظهرت النافذة فالسلسلة سليمة والمشكلة في استقبال الشبكة الأصلية",
+        "testFailed": "❌ تعذر إرسال التجربة"
+      },
+      "diag": {
+        "channelOk": "القناة: 🟢 متصلة {{when}}\n",
+        "channelFail": "القناة: 🔴 {{msg}} {{when}}\n",
+        "failed": "فشل",
+        "lastActivation": "آخر تفعيل: {{status}} {{reason}} {{when}}\n",
+        "lastSend": "آخر إرسال: {{type}} {{state}} {{when}}\n",
+        "connected": "✅ متصل",
+        "disconnected": "❌ غير متصل",
+        "lastSystemEvent": "آخر حدث نظام: {{state}} {{number}} {{when}}",
+        "noEvents": "لا أحداث بعد — فعّل المفتاح ثم اتصل بالهاتف"
+      }
+    }
+  },
+  "updateBanner": {
+    "title": "يوجد إصدار جديد من التطبيق",
+    "message": "أكمل عملك الحالي أولاً، ثم اضغط تحديث لتحميل أحدث إصدار. لن تتأثر بياناتك.",
+    "refresh": "تحديث الآن",
+    "later": "لاحقاً",
+    "newerVersion": "يتوفر إصدار أحدث ({{version}}) على {{device}}",
+    "downloading": "جاري التحميل...",
+    "download": "تحميل",
+    "downloadFailed": "تعذر تحميل التحديث",
+    "connectionError": "تعذر الاتصال بالخادم",
+    "dismiss": "إخفاء"
+  },
+  "exitBackup": {
+    "quitTitle": "إغلاق البرنامج؟",
+    "logoutTitle": "تسجيل الخروج؟",
+    "quitAsk": "هل تريد إنشاء نسخة احتياطية من قاعدة البيانات قبل الإغلاق؟",
+    "logoutAsk": "هل تريد إنشاء نسخة احتياطية قبل تسجيل الخروج؟",
+    "backupQuit": "نسخ احتياطي وإغلاق",
+    "backupLogout": "نسخ احتياطي وخروج",
+    "quitNoBackup": "إغلاق بدون نسخ",
+    "logoutNoBackup": "خروج بدون نسخ",
+    "occupiedWarn": "تنبيه: توجد طاولات مشغولة أو جلسات نشطة حاليًا.",
+    "working": "جارٍ إنشاء النسخة...",
+    "creating": "💾 جارٍ إنشاء نسخة احتياطية قبل الإغلاق...",
+    "saved": "✅ تم حفظ النسخة الاحتياطية{{file}}",
+    "unknownFailure": "فشل غير معروف",
+    "noServer": "تعذر الاتصال بالسيرفر",
+    "cancel": "إلغاء",
+    "remember": "تذكر اختياري دائمًا",
+    "ph": {
+      "scan": "فحص قاعدة البيانات...",
+      "dump": "نسخ البيانات...",
+      "encode": "تجهيز الملف...",
+      "compress": "ضغط النسخة...",
+      "write": "حفظ الملف...",
+      "verify": "التحقق من السلامة...",
+      "copy": "نسخ احتياطي ثانوي...",
+      "done": "اكتمل",
+      "error": "خطأ"
+    }
+  },
+  "exitConfirm": {
+    "closeBtn": "إلغاء والبقاء",
+    "blockersTitle": "تنبيه: توجد بنود معلقة — راجعها قبل المتابعة.",
+    "cancelBackup": "إلغاء النسخ والبقاء"
+  },
+  "app": {
+    "closeApp": "إغلاق التطبيق"
+  },
+  "bills": {
+    "sessionPaidOk": "تم دفع الجلسة بنجاح",
+    "payError": "فشل تحصيل الفاتورة",
+    "paidOk": "تم تحصيل الفاتورة بالكامل",
+    "deleted": "تم حذف الفاتورة",
+    "deleteError": "فشل حذف الفاتورة",
+    "prepFailed": "فشلت طباعة التحضير",
+    "noSections": "لا توجد أقسام مطابقة",
+    "prepSent": "تم إرسال التحضير للطباعة",
+    "moved": "تم نقل الفاتورة",
+    "moveFailed": "فشل نقل الفاتورة",
+    "noPhone": "لا يوجد رقم هاتف",
+    "waBill": "فاتورة",
+    "cNet": "الصافي",
+    "cPaid": "مدفوع",
+    "cRem": "متبقي",
+    "loadError": "فشل تحميل الفواتير",
+    "typeTakeaway": "تيك أوي",
+    "typeDelivery": "دليفري",
+    "typeDineIn": "طاولة",
+    "stPaid": "مدفوعة",
+    "stPartial": "جزئي",
+    "stCancelled": "ملغاة",
+    "stOverdue": "متأخرة",
+    "stDraft": "غير مدفوعة بالكامل",
+    "printError": "فشلت طباعة الفاتورة",
+    "exported": "تم تصدير الكشف",
+    "exportError": "فشل التصدير",
+    "title": "الفواتير",
+    "sumCount": "فواتير",
+    "sumTotal": "الصافي",
+    "sumPaid": "مدفوع",
+    "sumRem": "متبقي",
+    "cBill": "الفاتورة",
+    "cType": "النوع",
+    "cCustomer": "العميل",
+    "cBefore": "قبل الخصم",
+    "cDisc": "الخصم",
+    "cStatus": "الحالة",
+    "cDate": "التاريخ",
+    "fAll": "الكل",
+    "subtitle": "جميع فواتير المنشأة: طاولات وتيك أوي ودليفري",
+    "export": "تصدير",
+    "printList": "طباعة الكشف",
+    "refresh": "تحديث",
+    "searchPh": "بحث برقم الفاتورة أو اسم/هاتف العميل أو العنوان...",
+    "reset": "تصفير",
+    "type": "النوع",
+    "sort": "الترتيب",
+    "newest": "الأحدث",
+    "oldest": "الأقدم",
+    "status": "الحالة",
+    "from": "من",
+    "to": "إلى",
+    "sumBefore": "قبل الخصم",
+    "sumDisc": "الخصم",
+    "cTable": "طاولة",
+    "cItems": "أصناف",
+    "cActions": "إجراءات",
+    "loading": "جارٍ التحميل...",
+    "empty": "لا توجد فواتير مطابقة",
+    "edit": "تعديل",
+    "print": "طباعة",
+    "payFull": "دفع الفاتورة بالكامل",
+    "delete": "حذف",
+    "pageOf": "صفحة",
+    "of": "من",
+    "totalBills": "إجمالي",
+    "cFee": "رسوم التوصيل",
+    "items": "الأصناف",
+    "noItems": "لا توجد أصناف",
+    "move": "نقل",
+    "payItems": "دفع أصناف",
+    "whatsapp": "واتساب",
+    "prep": "تحضير",
+    "delTitle": "حذف الفاتورة؟",
+    "delWarn": "لا يمكن التراجع عن الحذف",
+    "cancel": "إلغاء",
+    "confirmDel": "تأكيد الحذف",
+    "payTitle": "تحصيل الفاتورة بالكامل؟",
+    "confirmPay": "تأكيد التحصيل"
+  },
+  "customers": {
+    "loadError": "فشل تحميل العملاء",
+    "phoneRequired": "رقم الهاتف مطلوب",
+    "phoneInvalid": "رقم الهاتف غير صحيح",
+    "updatedOk": "تم تحديث العميل",
+    "addedOk": "تمت إضافة العميل",
+    "saveError": "فشل الحفظ",
+    "deletedOk": "تم حذف العميل",
+    "deleteError": "فشل الحذف",
+    "exportEmpty": "لا يوجد عملاء للتصدير",
+    "exportFileBase": "قائمة-العملاء",
+    "exportedOk": "تم تصدير {{total}} عميل",
+    "exportError": "فشل تصدير قائمة العملاء",
+    "title": "العملاء",
+    "subtitle": "دليل العملاء وإحصائيات طلباتهم",
+    "exportPdfHint": "تصدير قائمة العملاء الحالية كملف PDF",
+    "exporting": "جارٍ التصدير…",
+    "exportPdf": "تصدير PDF",
+    "exportExcelHint": "تصدير قائمة العملاء الحالية كملف Excel",
+    "exportExcel": "تصدير Excel",
+    "add": "عميل جديد",
+    "sumCustomers": "عملاء",
+    "sumOrders": "طلبات",
+    "sumRevenue": "إجمالي الإنفاق",
+    "sumAvg": "متوسط الطلب",
+    "searchPh": "بحث بالاسم أو الهاتف أو العنوان...",
+    "cCustomer": "العميل",
+    "cAddress": "العنوان",
+    "cOrders": "الطلبات",
+    "cTotal": "إجمالي الإنفاق",
+    "cAvg": "المتوسط",
+    "cLast": "آخر طلب",
+    "cActions": "إجراءات",
+    "edit": "تعديل",
+    "delete": "حذف",
+    "noResults": "لا يوجد عملاء",
+    "prev": "السابق",
+    "pageOf": "صفحة {{page}} من {{pages}}",
+    "next": "التالي",
+    "editTitle": "تعديل العميل",
+    "addTitle": "عميل جديد",
+    "fName": "الاسم",
+    "fNamePh": "اسم العميل",
+    "fPhone": "رقم الهاتف",
+    "fPhonePh": "01xxxxxxxxx",
+    "fAddress": "العنوان",
+    "fAddressPh": "العنوان",
+    "cancel": "إلغاء",
+    "save": "حفظ",
+    "delTitle": "حذف العميل؟",
+    "delHint": "سيُحذف السجل فقط، والفواتير لا تُمس"
+  },
+  "lan": {
+    "otherDevice": "جهاز آخر",
+    "peerJoined": "تم اتصال جهاز: {{name}} ({{ip}}) — المزامنة لحظية الآن",
+    "peerLeft": "انقطع جهاز: {{name}} ({{ip}}) — بياناتك محفوظة على هذا الجهاز",
+    "peersTitle": "أجهزة متصلة عبر الشبكة المحلية ({{count}}):",
+    "noPeers": "لا توجد أجهزة أخرى على الشبكة المحلية — وصّل سلك Ethernet بين الجهازين",
+    "connected": "LAN: متصل • {{label}} ({{ip}})",
+    "oneDevice": "جهاز واحد",
+    "manyDevices": "{{count}} أجهزة",
+    "disconnected": "LAN: غير متصل"
+  },
+  "layout": {
+    "fullscreen": "شاشة كاملة",
+    "exitFullscreen": "إنهاء الشاشة الكاملة",
+    "backupFailed": "فشل النسخ الاحتياطي",
+    "showSidebar": "إظهار القائمة الجانبية",
+    "hideSidebar": "إخفاء القائمة الجانبية"
+  },
+  "protectedRoute": {
+    "noAccessTitle": "لا تملك صلاحية الوصول",
+    "noAccessDesc": "هذه الصفحة متاحة لحساب آخر. تواصل مع المسؤول لمنحك الصلاحية."
+  },
+  "callDelivery": {
+    "searchingCustomer": "جارٍ البحث عن العميل..."
+  },
+  "connectionStatus": {
+    "offlineBadge": "لا يوجد اتصال بالإنترنت",
+    "offlineTitle": "انقطع الاتصال بالإنترنت",
+    "offlineDesc": "لا يوجد اتصال بالإنترنت. يرجى التحقق من اتصالك بالشبكة.",
+    "waiting": "في انتظار عودة الاتصال...",
+    "lastCheck": "آخر فحص: {{time}}"
+  },
+  "errorBoundary": {
+    "chunkTitle": "التطبيق يحتاج إلى تحديث",
+    "genericTitle": "عذراً، حدث خطأ غير متوقع",
+    "chunkDesc": "تم نشر إصدار جديد من التطبيق أثناء استخدامك للنسخة الحالية. اضغط «تحديث الآن» لتحميل الإصدار الأحدث — بياناتك محفوظة على الخادم ولن تتأثر.",
+    "genericDesc": "نعتذر عن هذا الإزعاج. حدث خطأ في التطبيق ولم نتمكن من معالجته. يرجى إعادة تحميل الصفحة أو العودة للصفحة الرئيسية.",
+    "noCache": "لا تحتاج إلى تنظيف الكاش أو حذف البيانات.",
+    "devDetails": "تفاصيل الخطأ (وضع التطوير):",
+    "updateNow": "تحديث الآن",
+    "reloadPage": "إعادة تحميل الصفحة",
+    "goHome": "الصفحة الرئيسية",
+    "errorCode": "كود الخطأ:",
+    "version": "الإصدار:",
+    "copied": "تم نسخ التفاصيل",
+    "copyDetails": "نسخ تفاصيل الخطأ للدعم",
+    "supportHint": "إذا استمرت المشكلة، أرسل كود الخطأ أعلاه إلى الدعم الفني."
+  },
+  "syncStatus": {
+    "timeSync": "مزامنة الوقت تلقائياً",
+    "timePinned": "تم تثبيت هذا الجهاز كمرجع للوقت 📌",
+    "timeUnpinned": "تم إلغاء التثبيت — عاد الانتخاب التلقائي",
+    "done": "تم",
+    "failed": "فشل",
+    "pinTimeSource": "اجعل هذا الجهاز مرجع الوقت",
+    "unpinTimeSource": "مرجع الوقت (إلغاء التثبيت)",
+    "noPeers": "لا توجد أجهزة متصلة — وصّل سلك Ethernet",
+    "device": "جهاز",
+    "clockOffset": "فرق الساعة",
+    "identical": "متطابقة ✓",
+    "clockMismatch": "الساعتان مختلفتان — وحّد المنطقة الزمنية ثم شغّل سكربت ضبط الوقت عبر LAN",
+    "deviceId": "معرّف الجهاز",
+    "time": "الوقت",
+    "dbTitle": "Atlas / محلي",
+    "local": "محلي",
+    "worker": "العامل",
+    "success": "نجحت",
+    "failedCount": "فشلت",
+    "queueTitle": "الطابور",
+    "pending": "قيد الانتظار",
+    "lag": "التأخر",
+    "max": "الأقصى",
+    "backupTitle": "النسخ الاحتياطي",
+    "last": "الأخير",
+    "file": "الملف",
+    "docs": "المستندات",
+    "healthTitle": "الصحة",
+    "queueLagging": "الطابور متأخر",
+    "workerRunning": "العامل يعمل"
   }
 }

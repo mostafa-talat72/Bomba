@@ -1,3 +1,5 @@
+import { safeGetJSON, safeSetJSON } from './safeStorage';
+
 export interface DeviceCustomer {
   name: string;
   phone: string;
@@ -10,8 +12,8 @@ const DEVICE_CUSTOMERS_KEY = 'deliveryCustomers';
 
 export const loadDeviceCustomers = (): DeviceCustomer[] => {
   try {
-    const r = JSON.parse(localStorage.getItem(DEVICE_CUSTOMERS_KEY) || '[]');
-    return Array.isArray(r) ? r : [];
+    const r = safeGetJSON<unknown>(DEVICE_CUSTOMERS_KEY, []);
+    return Array.isArray(r) ? (r as DeviceCustomer[]) : [];
   } catch {
     return [];
   }
@@ -35,7 +37,7 @@ export const saveDeviceCustomer = (name: string, phone: string, address: string)
       list.push({ name, phone, address, count: 1, lastUsed: Date.now() });
     }
     list.sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0));
-    localStorage.setItem(DEVICE_CUSTOMERS_KEY, JSON.stringify(list.slice(0, 100)));
+    safeSetJSON(DEVICE_CUSTOMERS_KEY, list.slice(0, 100));
   } catch {}
 };
 

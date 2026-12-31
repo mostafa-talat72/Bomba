@@ -19,7 +19,12 @@ import { setupSocketIO } from "./socket/socketHandler.js";
 import { setNotificationIO } from "./services/notificationService.js";
 import { startAutoOrderCompleter } from "./services/autoOrderCompleter.js";
 import { initializeScheduler } from "./utils/scheduler.js";
-import { fixAllTableStatuses } from "./utils/tableUtils.js";
+import {
+    startupRepairsEnabled,
+    runStartupRepairs,
+    runStartupBackfills,
+} from "./utils/startupRepairs.js";
+import { scheduleBillOrdersRepair } from "./utils/billOrdersRepair.js";
 import "./utils/organization.js";
 import Logger from "./middleware/logger.js";
 import jwt from "jsonwebtoken";
@@ -85,6 +90,7 @@ import deliveryZoneRoutes from "./routes/deliveryZoneRoutes.js";
 import deliveryCustomerRoutes from "./routes/deliveryCustomerRoutes.js";
 import auditRoutes from "./routes/auditRoutes.js";
 import shiftRoutes from "./routes/shiftRoutes.js";
+import clientErrorRoutes from "./routes/clientErrorRoutes.js";
 
 // Environment variables already loaded at the top of the file
 
@@ -154,95 +160,28 @@ let atlasChangeListener = null;
 mongoose.connection.once("open", async () => {
     fixUsernameIndex();
 
-    // ترحيل الصلاحيات القديمة: أي مستخدم يملك cafe أو billing يحصل على tables
-    // (صفحة الطاولات الموحدة حلت محل صفحتي الطلبات والفواتير)
-    try {
-        const { default: User } = await import('./models/User.js');
-        const migRes = await User.updateMany(
-            {
-                $and: [
-                    { permissions: { $in: ["cafe", "billing"] } },
-                    { permissions: { $ne: "tables" } },
-                ],
-            },
-            { $addToSet: { permissions: "tables" } }
-        );
-        if (migRes.modifiedCount > 0) {
-            Logger.info(`✅ Granted 'tables' permission to ${migRes.modifiedCount} user(s) with cafe/billing`);
+    // ── Automatic data repairs ─────────────────────────────────────────
+    // These used to mutate live financial / table / permission data on every
+    // boot. They are now opt-in only: MTE_RUN_STARTUP_REPAIRS=1, or the
+    // `npm run repairs:apply` maintenance command.
+    if (startupRepairsEnabled()) {
+        Logger.warn("⚠️  MTE_RUN_STARTUP_REPAIRS is enabled — running automatic data repairs at boot");
+        try {
+            const report = await runStartupRepairs({ dryRun: false, includeBackfills: false });
+            const failed = (report.steps || []).filter((step) => !step.ok);
+            Logger.info(
+                `🔧 Startup data repairs finished: ${report.steps.length - failed.length}/${report.steps.length} step(s) ok` +
+                (failed.length ? ` — failed: ${failed.map((step) => step.name).join(", ")}` : "")
+            );
+            // Keep the hourly bill↔order normalization only while repairs are enabled.
+            scheduleBillOrdersRepair(60 * 60 * 1000);
+        } catch (repairError) {
+            Logger.error("❌ Startup data repairs failed:", repairError.message);
         }
-    } catch (migError) {
-        Logger.error("❌ Error migrating user permissions:", migError.message);
-    }
-    
-    // Auto-fix paid bills on startup
-    try {
-        Logger.info("🔧 Running automatic bill calculations fix...");
-        
-        // Import and run the fix script
-        const { default: Bill } = await import('./models/Bill.js');
-        
-        // Get all bills with status 'paid'
-        const paidBills = await Bill.find({ status: 'paid' });
-        
-        let fixedCount = 0;
-        for (const bill of paidBills) {
-            const needsFix = (Math.abs(bill.paid - bill.total) > 0.01) || (bill.remaining > 0.01);
-            
-            if (needsFix) {
-                await Bill.updateOne(
-                    { _id: bill._id },
-                    {
-                        $set: {
-                            paid: bill.total,
-                            remaining: 0
-                        }
-                    }
-                );
-                fixedCount++;
-            }
-        }
-        
-        if (fixedCount > 0) {
-            Logger.info(`✅ Fixed ${fixedCount} paid bills automatically`);
-        } else {
-            Logger.info("✅ All paid bills are correct");
-        }
-    } catch (error) {
-        Logger.error("❌ Error in automatic bill fix:", error.message);
-    }
-
-    // Auto-fix table statuses on startup (one-time, efficient: Bill.exists + bulkWrite)
-    try {
-        Logger.info("🔧 Running automatic table status fix on startup...");
-        const tableFixResult = await fixAllTableStatuses({ logResults: true, silentIfNoFix: false });
-        Logger.info(`✅ Table status startup fix completed: fixed ${tableFixResult.fixed}/${tableFixResult.total} (occupied:${tableFixResult.occupied} empty:${tableFixResult.empty})`);
-    } catch (tableFixError) {
-        Logger.error("❌ Error in automatic table status fix:", tableFixError.message);
-    }
-
-    // Auto-heal duplicate payments (نفس المبلغ+الطريقة مكررًا على فاتورة مدفوعة)
-    try {
-        const { healDuplicatePayments } = await import("./utils/duplicatePaymentHeal.js");
-        const healRes = await healDuplicatePayments();
-        if (healRes.fixed > 0) {
-            console.log(`[PaymentHeal] fixed ${healRes.fixed} bill(s), removed ${healRes.removed} duplicate payment(s)`);
-        }
-        if (healRes.skipped.length > 0) {
-            Logger.warn(`[PaymentHeal] skipped (would break full payment): ${healRes.skipped.join(", ")}`);
-        }
-    } catch (healError) {
-        Logger.error("❌ Error in duplicate payment heal:", healError.message);
-    }
-
-    // Auto-repair bill ↔ order linkage (يصلح bill.orders المدمجة + الطلبات اليتيمة تلقائياً)
-    try {
-        Logger.info("🔧 Running automatic bill-orders linkage repair...");
-        const { runBillOrdersAutoRepair, scheduleBillOrdersRepair } = await import("./utils/billOrdersRepair.js");
-        const repairRes = await runBillOrdersAutoRepair({ silent: false });
-        if (repairRes) Logger.info(`✅ Bill-orders repair: linked ${repairRes.linked||0}, normalized ${repairRes.normalized||0}, deduped ${repairRes.deduped||0}`);
-        scheduleBillOrdersRepair(60 * 60 * 1000); // كل ساعة
-    } catch (billRepairError) {
-        Logger.error("❌ Error in bill-orders linkage repair:", billRepairError.message);
+    } else {
+        Logger.info("⏭️  Automatic data repairs are DISABLED — no financial/table/permission data will be modified on boot.");
+        Logger.info("   Inspect: npm run repairs:check   |   Apply: npm run repairs:apply");
+        Logger.info("   To restore the previous behavior, set MTE_RUN_STARTUP_REPAIRS=1");
     }
 
     // Initialize sync system (Atlas and/or LAN) — MUST run before BSON audit
@@ -274,18 +213,21 @@ mongoose.connection.once("open", async () => {
             
             Logger.info("✅ Sync system initialized successfully");
             
-            // Run BSON type audit in background (non-blocking) AFTER sync worker starts
-            // so the worker can process the queue immediately without waiting for audit
-            (async () => {
-                try {
-                    Logger.info("🔍 Running automatic BSON type audit in background...");
-                    const { runStartupTypeAudit } = await import("./utils/startupTypeAudit.js");
-                    await runStartupTypeAudit({ fix: true });
-                    Logger.info("✅ BSON type audit completed");
-                } catch (typeAuditError) {
-                    Logger.error("❌ Error in automatic BSON type audit:", typeAuditError.message);
-                }
-            })();
+            // Run BSON type audit in background (non-blocking) only when startup repairs are enabled.
+            if (startupRepairsEnabled()) {
+                (async () => {
+                    try {
+                        Logger.info("🔍 Running automatic BSON type audit in background...");
+                        const { runStartupTypeAudit } = await import("./utils/startupTypeAudit.js");
+                        await runStartupTypeAudit({ fix: true });
+                        Logger.info("✅ BSON type audit completed");
+                    } catch (typeAuditError) {
+                        Logger.error("❌ Error in automatic BSON type audit:", typeAuditError.message);
+                    }
+                })();
+            } else {
+                Logger.info("⏭️  BSON type audit skipped (startup repairs disabled)");
+            }
         } else {
             Logger.info("✅ Sync middleware applied for LAN sync");
         }
@@ -420,20 +362,14 @@ mongoose.connection.once("open", async () => {
         Logger.info("ℹ️  Sync system is disabled");
     }
 
-        // تعبئة نوع التنفيذ للوثائق القديمة — خلفية لمرة واحدة (marker داخل القاعدة نفسها)
+    // تعبئة البيانات القديمة — تعمل فقط عند تفعيل إصلاحات البدء (MTE_RUN_STARTUP_REPAIRS=1)
+    if (startupRepairsEnabled()) {
         setTimeout(() => {
-            import("./utils/backfillFulfillment.js")
-                .then((m) => { try { return (m.backfillFulfillmentType || m.default)(); } catch {} })
-                .catch(() => {});
-            // مالك ناقص للمنشأة + مصروفات يتيمة بلا organization (مرة واحدة فقط)
-            import("./utils/backfillOwnerCostOrg.js")
-                .then((m) => { try { return (m.backfillOwnerAndCostOrg || m.default)(); } catch {} })
-                .catch(() => {});
-            // تنظيف قيم الصلاحيات المجهولة من المستخدمين (مرة واحدة فقط)
-            import("./utils/backfillOwnerCostOrg.js")
-                .then((m) => { try { return (m.backfillPermissionSanitize || (() => {}))(); } catch {} })
-                .catch(() => {});
+            runStartupBackfills({ dryRun: false }).catch((error) => {
+                Logger.error("❌ Startup backfills failed:", error.message);
+            });
         }, 25000);
+    }
 }); // End of mongoose.connection.once callback
 
 // Function to initialize bidirectional sync (via polling for M0 Free)
@@ -814,6 +750,7 @@ app.use("/api/delivery-zones", deliveryZoneRoutes);
 app.use("/api/delivery-customers", deliveryCustomerRoutes);
 app.use("/api/audit", auditRoutes);
 app.use("/api/shifts", shiftRoutes);
+app.use("/api/client-errors", clientErrorRoutes); // log-only browser error sink
 app.use("/public", publicRoutes);
 
 // Desktop app static serving (enabled only when DESKTOP_DIST_PATH is set)
@@ -834,7 +771,35 @@ if (process.env.DESKTOP_DIST_PATH) {
         { ext: ".br", encoding: "br", check: /\bbr\b/ },
         { ext: ".gz", encoding: "gzip", check: /\bgzip\b/ },
     ];
+    // Legacy service-worker retirement. Older builds registered a caching SW
+    // that could pin stale index/assets/API responses on a device (the classic
+    // "clear cache and it works again" bug). Browsers re-fetch /sw.js on their
+    // own update cycle, so it MUST stay reachable and MUST stay no-store:
+    // this script deletes all caches and unregisters itself. Served here (not
+    // just from dist/public) so the route survives even though `public/` is
+    // gitignored. Applies to both :5000 (same-origin SPA) and :3000 (proxy).
+    const LEGACY_SW_SCRIPT = `// self-destructing legacy service worker
+self.addEventListener('install', () => { self.skipWaiting(); });
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
+    } catch (e) {}
+    try { await self.registration.unregister(); } catch (e) {}
+  })());
+});
+`;
+
     function mountDist(targetApp, { proxyBackend = false } = {}) {
+        targetApp.get("/sw.js", (req, res) => {
+            res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+            res.setHeader("Pragma", "no-cache");
+            res.setHeader("Service-Worker-Allowed", "/");
+            res.type("application/javascript");
+            res.status(200).send(LEGACY_SW_SCRIPT);
+        });
+
         if (proxyBackend) {
             // واجهة :3000 على جهاز ثانوي -> صفحات الرئيس (نفس قاعدة الباكند)
             targetApp.use(primaryRedirect);
@@ -957,6 +922,10 @@ if (process.env.DESKTOP_DIST_PATH) {
                 if (filePath.endsWith("index.html")) {
                     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
                     res.setHeader("Pragma", "no-cache");
+                } else if (filePath.endsWith("version.json")) {
+                    // Build fingerprint must never be cached — stale values
+                    // would either hide real updates or trigger false prompts.
+                    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
                 } else if (filePath.includes(`${pathModule.sep}assets${pathModule.sep}`)) {
                     res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
                 }

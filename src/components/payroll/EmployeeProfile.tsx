@@ -3399,7 +3399,7 @@ const EmployeeProfile: React.FC<EmployeeProfileProps> = ({ employeeId, onClose, 
           <div className="pt-4 border-t border-gray-200 dark:border-gray-600">
             <div className="form-section-header">
               <DollarSign size={18} />
-              <span>{t('payroll.employeeList.compensation')}</span>
+              <span>{t('payroll.employeeList.compensationTitle')}</span>
             </div>
             
             <Form.Item

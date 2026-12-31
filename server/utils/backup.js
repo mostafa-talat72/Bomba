@@ -5,6 +5,7 @@ import crypto from "crypto";
 import { promisify } from "util";
 import { EJSON } from "bson";
 import mongoose from "mongoose";
+import os from "os";
 import Logger from "../middleware/logger.js";
 
 const gzipAsync = promisify(zlib.gzip);
@@ -14,7 +15,7 @@ const scryptAsync = promisify(crypto.scrypt);
 const ENC_ALGO = "aes-256-gcm";
 const ENC_SALT_BYTES = 16;
 const ENC_IV_BYTES = 12;
-const GZIP_LEVEL = 9;
+const GZIP_LEVEL = 6; // توازن سرعة/حجم (9 الأقصى لكنه أبطأ ~3x بلا فائدة تُذكر للنسخ المتكرر)
 
 const encryptBuffer = async (plainBuf, password) => {
     const salt = crypto.randomBytes(ENC_SALT_BYTES);
@@ -60,9 +61,14 @@ const decryptBuffer = async (encBuf, password) => {
 
 export const isEncryptedBackup = (fileName) => typeof fileName === "string" && fileName.toLowerCase().endsWith(".enc.json.gz");
 
+import { getDeviceId } from "./deviceIdentity.js";
+
 const DEFAULT_BACKUP_DIR = process.env.DESKTOP_BACKUP_DIR || path.join(process.cwd(), 'backups');
 const BACKUP_DIR_FILE = path.join(process.cwd(), 'data', 'backup-dir.json');
 const SECONDARY_DIR_FILE = path.join(process.cwd(), 'data', 'backup-secondary-dir.json');
+// خريطة لكل جهاز: مسار النسخ خاصية آلية (الأقسام تختلف) — لا منشأة ولا عمومي.
+// { [serverDeviceId]: { dir?, secondary?, updatedAt } }
+const BACKUP_DIRS_FILE = path.join(process.cwd(), 'data', 'backup-dirs.json');
 const CATALOG_FILE = path.join(process.cwd(), 'data', 'backup-catalog.json');
 const MAX_BACKUPS = 10;
 const MAX_DAILY = 7;
@@ -73,6 +79,14 @@ const STALE_THRESHOLD_HOURS = 26;
 let lastBackupStatus = { at: null, success: null, fileName: null, path: null, size: 0, documents: 0, error: null, verified: null };
 export const getLastBackupStatus = () => ({ ...lastBackupStatus });
 const setLastBackupStatus = (s) => { lastBackupStatus = { ...lastBackupStatus, ...s }; };
+
+// تقدم النسخة الجارية لحظيًا (لشريط النسبة في واجهة الإغلاق/الخروج).
+// phase: idle|scan|dump|encode|compress|write|verify|copy|done|error
+let backupProgress = { active: false, phase: "idle", percent: 0, detail: "", done: false, ok: null, fileName: null, error: null, at: null };
+export const getBackupProgress = () => ({ ...backupProgress });
+const setBackupProgress = (p) => {
+    backupProgress = { ...backupProgress, ...p, at: new Date().toISOString() };
+};
 
 const readJsonFile = (filePath) => {
     try {
@@ -106,12 +120,64 @@ const readSecondaryDir = () => {
     return null;
 };
 
+const readDirsMap = () => {
+    try {
+        const raw = readJsonFile(BACKUP_DIRS_FILE);
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
+    } catch {}
+    return {};
+};
+
+const writeDirsMap = (m) => writeJsonFile(BACKUP_DIRS_FILE, m || {});
+
+const localDeviceEntry = () => {
+    const id = getDeviceId();
+    const map = readDirsMap();
+    const entry = (map && typeof map[id] === "object" && map[id]) || null;
+    return { id, entry, map };
+};
+
+const adoptLegacyDir = (legacy, kind) => {
+    // ترحيل كسول لمرة واحدة: قيمة الملف القديم المشترك تُنسب لهذا الجهاز فقط
+    try {
+        const { id, map } = localDeviceEntry();
+        if (!legacy) return;
+        const cur = (map && map[id]) || {};
+        if (kind === "secondary" ? cur.secondary : cur.dir) return;
+        map[id] = { ...cur, [kind === "secondary" ? "secondary" : "dir"]: legacy, updatedAt: new Date().toISOString() };
+        writeDirsMap(map);
+    } catch {}
+};
+
+// هوية الجهاز الخادم للعرض في الواجهة (أي جهاز تُضبط مساراته الآن)
+export const getBackupDeviceLabel = () => {
+    let hostname = "";
+    try {
+        hostname = (os.hostname && os.hostname()) || "";
+    } catch {}
+    return { serverId: getDeviceId(), hostname };
+};
+
 export const getBackupDir = async () => {
-    return readPersistedDir() || DEFAULT_BACKUP_DIR;
+    const { entry } = localDeviceEntry();
+    if (entry && typeof entry.dir === "string" && entry.dir.trim()) return entry.dir.trim();
+    const legacy = readPersistedDir();
+    if (legacy) {
+        adoptLegacyDir(legacy, "dir");
+        return legacy;
+    }
+    return DEFAULT_BACKUP_DIR;
 };
 
 export const getSecondaryBackupDir = async () => {
-    return readSecondaryDir();
+    const { entry } = localDeviceEntry();
+    if (entry && typeof entry.secondary === "string" && entry.secondary.trim()) return entry.secondary.trim();
+    const legacy = readSecondaryDir();
+    if (legacy) {
+        adoptLegacyDir(legacy, "secondary");
+        return legacy;
+    }
+    return null;
 };
 
 export const saveBackupDir = async (dir) => {
@@ -119,6 +185,11 @@ export const saveBackupDir = async (dir) => {
     const clean = dir.trim();
     await ensureBackupDir(clean);
     writeJsonFile(BACKUP_DIR_FILE, { dir: clean, updatedAt: new Date().toISOString() });
+    try {
+        const { id, map } = localDeviceEntry();
+        map[id] = { ...((map && map[id]) || {}), dir: clean, updatedAt: new Date().toISOString() };
+        writeDirsMap(map);
+    } catch {}
     return clean;
 };
 
@@ -127,6 +198,11 @@ export const saveSecondaryBackupDir = async (dir) => {
     const clean = dir.trim();
     await ensureBackupDir(clean);
     writeJsonFile(SECONDARY_DIR_FILE, { dir: clean, updatedAt: new Date().toISOString() });
+    try {
+        const { id, map } = localDeviceEntry();
+        map[id] = { ...((map && map[id]) || {}), secondary: clean, updatedAt: new Date().toISOString() };
+        writeDirsMap(map);
+    } catch {}
     return clean;
 };
 
@@ -393,8 +469,43 @@ export const createDatabaseBackup = async (customPath, options = {}) => {
         Logger.info("Backup skipped: another backup is already running");
         return { success: false, skipped: true, message: "نسخة احتياطية جارية بالفعل" };
     }
+    // تخطي ذكي لتدفق الإغلاق: نسخة ناجحة حديثة (مثل المجدول قبل دقائق) تغني عن نسخة جديدة
+    // — بشرط عدم اتساخ الداتا بعدها: أي قيد تدقيق أحدث من النسخة = تغييرات تستحق نسخة جديدة.
+    // (الـ _id يحمل زمن الإنشاء؛ استعلام واحد مفهرس — بلا مسح مجموعات.)
+    try {
+        const freshMin = Number(options && options.skipIfFreshMinutes) || 0;
+        if (freshMin > 0 && lastBackupStatus && lastBackupStatus.success && lastBackupStatus.at) {
+            const ageMs = Date.now() - new Date(lastBackupStatus.at).getTime();
+            if (ageMs >= 0 && ageMs < freshMin * 60000) {
+                let dirty = true; // عند الشك: انسخ (الأمان أولًا)
+                try {
+                    const cols = await mongoose.connection.db.listCollections().toArray();
+                    const auditCol = (cols.map((c) => c.name).find((n) => /auditlog/i.test(n || ""))) || null;
+                    if (auditCol) {
+                        const lastAudit = await mongoose.connection.db.collection(auditCol).find({}).sort({ _id: -1 }).limit(1).toArray();
+                        const a = lastAudit && lastAudit[0];
+                        if (a && a._id) {
+                            const auditAt = new Date(Number(String(a._id).substring(0, 8), 16) * 1000).getTime();
+                            const backupAt = new Date(lastBackupStatus.at).getTime();
+                            dirty = !(auditAt + 2000 <= backupAt);
+                        } else {
+                            dirty = false; // لا قيود أصلًا = لا تغييرات
+                        }
+                    }
+                } catch {
+                    dirty = true;
+                }
+                if (!dirty) {
+                    const fn = String(lastBackupStatus.fileName || "");
+                    setBackupProgress({ active: false, phase: "done", percent: 100, detail: "نسخة حديثة ولا تغييرات بعدها", done: true, ok: true, fileName: fn, error: null });
+                    return { success: true, skipped: true, fresh: true, fileName: fn, message: "توجد نسخة احتياطية حديثة ولا تغييرات بعدها — تم التخطي" };
+                }
+            }
+        }
+    } catch {}
     backupInProgress = true;
     const startedAt = new Date();
+    setBackupProgress({ active: true, phase: "scan", percent: 2, detail: "", done: false, ok: null, fileName: null, error: null });
     try {
         const backupDir = customPath && customPath.trim()
             ? await ensureBackupDir(customPath.trim())
@@ -409,10 +520,13 @@ export const createDatabaseBackup = async (customPath, options = {}) => {
 
         const dump = { version: 1, createdAt: startedAt.toISOString(), collections: {} };
         let documents = 0;
-        for (const name of collections) {
+        const total = Math.max(1, collections.length);
+        for (let i = 0; i < collections.length; i++) {
+            const name = collections[i];
             const docs = await db.collection(name).find({}).toArray();
             dump.collections[name] = docs;
             documents += docs.length;
+            setBackupProgress({ active: true, phase: "dump", percent: 5 + Math.round((65 * (i + 1)) / total), detail: `${i + 1}/${collections.length} ${name}` });
         }
 
         const timestamp = startedAt.toISOString().replace(/[:.]/g, "-");
@@ -422,14 +536,19 @@ export const createDatabaseBackup = async (customPath, options = {}) => {
             : `bomba-backup-${timestamp}.json.gz`;
         const backupPath = path.join(backupDir, backupFileName);
 
+        setBackupProgress({ active: true, phase: "encode", percent: 74, detail: "" });
         const json = EJSON.stringify(dump);
+        setBackupProgress({ active: true, phase: "compress", percent: 80, detail: "" });
         const gz = await gzipAsync(json, { level: GZIP_LEVEL });
         const payload = usePassword ? await encryptBuffer(gz, options.password) : gz;
+        setBackupProgress({ active: true, phase: "write", percent: 87, detail: "" });
         fs.writeFileSync(backupPath, payload);
 
+        setBackupProgress({ active: true, phase: "verify", percent: 91, detail: "" });
         const verifyResult = await verifyBackupInternal(backupPath, options.password);
         const stat = fs.statSync(backupPath);
 
+        setBackupProgress({ active: true, phase: "copy", percent: 95, detail: "" });
         const secondaryDir = await getSecondaryBackupDir();
         const secondaryPath = await copyToSecondary(backupPath, secondaryDir);
 
@@ -458,6 +577,7 @@ export const createDatabaseBackup = async (customPath, options = {}) => {
         });
 
         Logger.info(`Database backup created: ${backupPath} (${documents} docs, ${stat.size} bytes, verified=${verifyResult.valid})`);
+        setBackupProgress({ active: false, phase: "done", percent: 100, detail: "", done: true, ok: true, fileName: backupFileName, error: null });
         return {
             success: true,
             message: "تم إنشاء النسخة الاحتياطية بنجاح",
@@ -473,6 +593,7 @@ export const createDatabaseBackup = async (customPath, options = {}) => {
         };
     } catch (error) {
         setLastBackupStatus({ at: new Date().toISOString(), success: false, error: error.message });
+        setBackupProgress({ active: false, phase: "error", percent: 0, detail: "", done: true, ok: false, fileName: null, error: error.message });
         Logger.error("Database backup failed", { error: error.message });
         return { success: false, message: "فشل إنشاء النسخة الاحتياطية", error: error.message };
     } finally {

@@ -4,7 +4,16 @@ import { useTranslation } from 'react-i18next';
 import { MenuItem, MenuCategory, MenuSection } from '../../services/api';
 import { formatDecimal } from '../../utils/formatters';
 
+// Canonical size values are stored as-is in the DB; labels are localized for display.
 const DEFAULT_SIZES = ['صغير', 'وسط', 'كبير', 'عائلي'] as const;
+
+const SIZE_LABEL_KEYS: Record<string, string> = {
+	'عادي': 'menu.sizes.normal',
+	'صغير': 'menu.sizes.small',
+	'وسط': 'menu.sizes.medium',
+	'كبير': 'menu.sizes.large',
+	'عائلي': 'menu.sizes.family',
+};
 
 type VariantForm = { size: string; price: string; sku?: string; barcode?: string };
 
@@ -58,6 +67,11 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
 	const [errors, setErrors] = useState<Record<string, string>>({});
 	const [customSize, setCustomSize] = useState('');
 
+	const sizeLabel = (size: string) => {
+		const key = SIZE_LABEL_KEYS[size];
+		return key ? t(key) : size;
+	};
+
 	const steps = [
 		{ title: t('menu.basicInfo'), icon: <Utensils className="h-4 w-4" /> },
 		{ title: t('menu.advancedSettings'), icon: <Settings className="h-4 w-4" /> },
@@ -87,7 +101,7 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
 		const size = customSize.trim();
 		if (!size) return;
 		if (variants.some(v => v.size === size)) {
-			setErrors(prev => ({ ...prev, variants: 'الحجم موجود بالفعل' }));
+			setErrors(prev => ({ ...prev, variants: t('menu.sizeExists') }));
 			return;
 		}
 		ensureVariants([...variants, { size, price: '', sku: '', barcode: '' }]);
@@ -118,12 +132,12 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
 					const v = variants[i];
 					if (!v.size || !String(v.size).trim()) {
 						newErrors[`variant_${i}_size`] = t('menu.fieldRequired');
-						newErrors.variants = 'يجب إدخال اسم الحجم لكل صف';
+						newErrors.variants = t('menu.sizeNameRequired');
 					}
 					const p = parseFloat(v.price);
 					if (!v.price || isNaN(p) || p <= 0) {
 						newErrors[`variant_${i}_price`] = t('menu.fieldRequired');
-						if (!newErrors.variants) newErrors.variants = 'يجب إدخال سعر صحيح لكل حجم';
+						if (!newErrors.variants) newErrors.variants = t('menu.sizePriceRequired');
 					}
 				}
 			}
@@ -191,15 +205,15 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
 							</div>
 							{/* Variants Section */}
 							<div>
-								<label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">الأحجام والأسعار <span className="text-red-500">*</span></label>
+								<label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">{t('menu.variantsTitle')} <span className="text-red-500">*</span></label>
 								{/* Quick-add default sizes */}
 								<div className="flex flex-wrap gap-2 mb-3">
 									{DEFAULT_SIZES.map(size => {
-										const exists = variants.some(v => v.size === size);
+										const exists = variants.some(v => v.size === size || sizeLabel(v.size) === sizeLabel(size));
 										return (
 											<button key={size} type="button" onClick={() => addVariantWithSize(size)} disabled={exists}
 												className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-all ${exists ? 'bg-gray-100 dark:bg-gray-700 text-gray-400 border-gray-200 dark:border-gray-600 cursor-not-allowed' : 'bg-orange-50 dark:bg-orange-900/20 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-700 hover:bg-orange-100 dark:hover:bg-orange-900/30'}`}>
-												+ {size}
+												+ {sizeLabel(size)}
 											</button>
 										);
 									})}
@@ -210,12 +224,12 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
 										<div key={idx} className="bg-gray-50 dark:bg-gray-700 p-3 rounded-xl border border-gray-200 dark:border-gray-600">
 											<div className="grid grid-cols-12 gap-2 items-end">
 												<div className="col-span-5">
-													<label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">الحجم <span className="text-red-500">*</span></label>
-													<input type="text" value={variant.size} onChange={(e) => updateVariant(idx, 'size', e.target.value)}
-														className={`w-full border rounded-lg px-3 py-2 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm focus:ring-1 focus:ring-orange-500 ${errors[`variant_${idx}_size`] ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'}`} placeholder="مثال: وسط" />
+													<label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">{t('menu.variantSize')} <span className="text-red-500">*</span></label>
+													<input type="text" value={sizeLabel(variant.size)} onChange={(e) => updateVariant(idx, 'size', e.target.value)}
+														className={`w-full border rounded-lg px-3 py-2 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm focus:ring-1 focus:ring-orange-500 ${errors[`variant_${idx}_size`] ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'}`} placeholder={t('menu.sizePlaceholder')} />
 												</div>
 												<div className="col-span-4">
-													<label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">السعر (ج) <span className="text-red-500">*</span></label>
+													<label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">{t('menu.priceEGP')} <span className="text-red-500">*</span></label>
 													<input type="number" value={variant.price} onChange={(e) => updateVariant(idx, 'price', e.target.value)}
 														className={`w-full border rounded-lg px-3 py-2 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm focus:ring-1 focus:ring-orange-500 ${errors[`variant_${idx}_price`] ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'}`} placeholder="0.00" min="0" step="0.01" />
 												</div>
@@ -228,17 +242,22 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
 											</div>
 											{/* Optional sku/barcode collapsed */}
 											<details className="mt-2">
-												<summary className="text-xs text-gray-500 dark:text-gray-400 cursor-pointer select-none">حقول اختيارية: SKU / باركود</summary>
+												<summary className="text-xs text-gray-500 dark:text-gray-400 cursor-pointer select-none">{t('menu.optionalFields')}</summary>
 												<div className="grid grid-cols-2 gap-2 mt-2">
 													<div>
 														<label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">SKU</label>
 														<input type="text" value={variant.sku || ''} onChange={(e) => updateVariant(idx, 'sku', e.target.value)}
-															className="w-full border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-xs" placeholder="اختياري" />
+															className="w-full border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-xs" placeholder={t('menu.optionalPlaceholder')} />
 													</div>
 													<div>
-														<label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">باركود</label>
+														<label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">{t('menu.barcode')}</label>
 														<input type="text" value={variant.barcode || ''} onChange={(e) => updateVariant(idx, 'barcode', e.target.value)}
-															className="w-full border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-xs" placeholder="اختياري" />
+															className="w-full border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-xs" placeholder={t('menu.optionalPlaceholder')} />
+													</div>
+													<div>
+														<label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">{t('menu.barcode')}</label>
+														<input type="text" value={variant.barcode || ''} onChange={(e) => updateVariant(idx, 'barcode', e.target.value)}
+															className="w-full border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-xs" placeholder={t('menu.optionalPlaceholder')} />
 													</div>
 												</div>
 											</details>
@@ -249,12 +268,12 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
 								{/* Custom size add */}
 								<div className="flex gap-2 mt-3">
 									<input type="text" value={customSize} onChange={(e) => setCustomSize(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCustomVariant(); } }}
-										className="flex-1 border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm" placeholder="اسم حجم مخصص (مثال: سبيشيال)" />
+										className="flex-1 border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm" placeholder={t('menu.customSizePlaceholder')} />
 									<button type="button" onClick={addCustomVariant} className="px-4 py-2 bg-gray-800 dark:bg-gray-600 hover:bg-gray-900 dark:hover:bg-gray-500 text-white rounded-lg text-sm flex items-center gap-1">
-										<Plus className="h-4 w-4" /> إضافة
+										<Plus className="h-4 w-4" /> {t('menu.add')}
 									</button>
 								</div>
-								<p className="text-xs text-gray-500 dark:text-gray-400 mt-2">يمكنك إضافة 4 أحجام افتراضية أو أي اسم مخصص. كل حجم له سعر مختلف.</p>
+								<p className="text-xs text-gray-500 dark:text-gray-400 mt-2">{t('menu.sizesHelp')}</p>
 							</div>
 							<div className="grid grid-cols-2 gap-4">
 								<div>
@@ -318,7 +337,7 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
 							<div className="flex items-center justify-between">
 								<label className="text-sm font-semibold text-gray-700 dark:text-gray-300">
 									{t('menu.ingredientsLinked')}
-									<span className="text-xs text-gray-500 dark:text-gray-400 mr-2 font-normal">
+									<span className="text-xs text-gray-500 dark:text-gray-400 ms-2 font-normal">
 										({(() => {
 											const raw = inventoryItems.filter(i => i.isRawMaterial);
 											const sel = formData.ingredients.map(i => i.item).filter(i => i !== '');
@@ -379,7 +398,7 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
 									}
 									return (
 										<button type="button" onClick={addIngredient} className="w-full p-3 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg text-gray-600 dark:text-gray-400 hover:border-orange-500 dark:hover:border-orange-400 hover:text-orange-600 dark:hover:text-orange-400 transition-colors flex items-center justify-center">
-											<Plus className="h-4 w-4 ml-2" />{t('menu.addIngredient')}
+											<Plus className="h-4 w-4 ms-2" />{t('menu.addIngredient')}
 										</button>
 									);
 								})()}

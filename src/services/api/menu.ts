@@ -239,6 +239,27 @@ async function updateMenuCategory(id: string, updates: Partial<MenuCategory>): P
 }
 
 
+// خيارات فلتر المنيو (أقسام/فئات/أصناف) — متاح لأي مستخدم مسجل، بلا صلاحية إدارة المنيو.
+async function getMenuFilterOptions(): Promise<ApiResponse<{
+  sections: MenuSection[];
+  categories: MenuCategory[];
+  items: MenuItem[];
+}>> {
+  const response = await apiClient.request<{
+    sections: MenuSection[];
+    categories: MenuCategory[];
+    items: MenuItem[];
+  }>('/menu/filter-options');
+  if (response.success && response.data) {
+    response.data = {
+      sections: apiClient.normalizeArray(response.data.sections),
+      categories: apiClient.normalizeArray(response.data.categories),
+      items: apiClient.normalizeArray(response.data.items),
+    } as typeof response.data;
+  }
+  return response;
+}
+
 async function deleteMenuCategory(id: string): Promise<ApiResponse> {
   return apiClient.request(`/menu/categories/${id}`, {
     method: 'DELETE',
@@ -263,6 +284,7 @@ export const menuApi = {
   updateMenuSection,
   deleteMenuSection,
   getMenuCategories,
+  getMenuFilterOptions,
   getMenuCategory,
   createMenuCategory,
   updateMenuCategory,

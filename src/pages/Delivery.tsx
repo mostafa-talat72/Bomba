@@ -627,6 +627,8 @@ const Delivery = () => {
         } catch {}
         // أتمتة الطباعة حسب نوع الفاتورة (دليفري) — عند اكتمال السداد
         await autoPrintPaidBill(res?.success ? res.data : null);
+      } else {
+        palert(res?.message || t('delivery.notifications.collectFailed'));
       }
     } catch (e: any) { refreshSingleBill?.({ _id: id }); }
     finally { payInflight.current.delete(idStr); }
@@ -643,6 +645,7 @@ const Delivery = () => {
     try {
       const res: any = await (api as any).addPayment(id, { amount, method, drawer, reference: method === 'e_wallet' ? t('delivery.payment.eWalletRef') : undefined });
       applyBill(id, res?.success ? res.data : null);
+      if (!res?.success) palert(res?.message || t('delivery.notifications.collectFailed'));
     } catch (e: any) { refreshSingleBill?.({ _id: id }); }
     finally { payInflight.current.delete(idStr); }
   };
@@ -692,6 +695,8 @@ const Delivery = () => {
         } catch {}
         // أتمتة الطباعة حسب النوع — عند اكتمال السداد فقط
         await autoPrintPaidBill(res?.success ? res.data : null);
+      } else {
+        palert(res?.message || t('delivery.notifications.collectFailed'));
       }
     } catch (e: any) { refreshSingleBill?.({ _id: id }); }
     finally { setMProcessing(false); }
@@ -712,8 +717,10 @@ const Delivery = () => {
     setMProcessing(true);
     try {
       const r1: any = await (api as any).addPayment(id, { amount: a1, method: method1, drawer });
+      if (!r1?.success) { palert(r1?.message || t('billing.notifications.paymentError')); refreshSingleBill?.({ _id: id }); return; }
       const r2: any = await (api as any).addPayment(id, { amount: a2, method: method2, drawer });
-      const nb = r2?.success ? r2.data : r1?.data;
+      if (!r2?.success) { palert(r2?.message || t('billing.notifications.paymentError')); refreshSingleBill?.({ _id: id }); return; }
+      const nb = r2.data;
       applyBill(id, nb || null);
       if (nb) {
         setManageBill(nb);
@@ -727,7 +734,7 @@ const Delivery = () => {
         // أتمتة الطباعة حسب النوع — عند اكتمال السداد فقط
         await autoPrintPaidBill(nb);
       }
-    } catch (e: any) { refreshSingleBill?.({ _id: id }); }
+    } catch (e: any) { palert(e?.message || t('billing.notifications.paymentError')); refreshSingleBill?.({ _id: id }); }
     finally { setMProcessing(false); }
   };
 

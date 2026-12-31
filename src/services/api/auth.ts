@@ -1,5 +1,6 @@
 import { apiClient } from './client';
 import type { ApiResponse, User } from './types';
+import { safeGet, safeRemove, safeSet } from '../../utils/safeStorage';
 
 async function login(identifier: string, password: string): Promise<ApiResponse<{ user: User; token: string; refreshToken: string }>> {
   const response = await apiClient.request<{ user: User; token: string; refreshToken: string }>('/auth/login', {
@@ -10,7 +11,7 @@ async function login(identifier: string, password: string): Promise<ApiResponse<
   if (response.success && response.data?.token) {
     apiClient.setToken(response.data.token);
     if (response.data.refreshToken) {
-      localStorage.setItem('refreshToken', response.data.refreshToken);
+      safeSet('refreshToken', response.data.refreshToken);
     }
     if (response.data.user) {
       response.data.user = apiClient.normalizeData(response.data.user);
@@ -48,10 +49,10 @@ async function resetPassword(token: string, password: string, email?: string): P
 async function logout(): Promise<ApiResponse> {
   // تنظيف البيانات المحلية أولاً
   apiClient.clearToken();
-  localStorage.removeItem('refreshToken');
+  safeRemove('refreshToken');
 
   // محاولة إرسال طلب logout للـ backend فقط إذا كان هناك توكن
-  const token = localStorage.getItem('token');
+  const token = safeGet('token');
   if (!token) {
     return { success: true, message: 'تم تسجيل الخروج' };
   }

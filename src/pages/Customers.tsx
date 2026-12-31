@@ -8,19 +8,20 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/ar';
 import 'dayjs/locale/en';
 import 'dayjs/locale/fr';
-import { Users, Plus, Edit, Trash2, Search, X, ChevronRight, ChevronLeft, Phone } from 'lucide-react';
+import { Users, Plus, Edit, Trash2, Search, X, ChevronRight, ChevronLeft, Phone, FileDown, FileSpreadsheet } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import api from '../services/api';
 import { formatCurrency as formatCurrencyUtil, formatDecimal } from '../utils/formatters';
 import { canViewCustomers, canAddCustomer, canEditCustomer, canDeleteCustomer } from '../utils/permissionHelper';
 import ZoneManager from '../components/ZoneManager';
+import MenuHierarchyFilter, { type MenuFilterValue } from '../components/MenuHierarchyFilter';
 import type { DirectoryCustomer } from '../services/api/customers';
 
 const PAGE_LIMIT = 25;
 
 const Customers = () => {
   const { t, i18n } = useTranslation();
-  const { user, showNotification } = useApp() as any;
+  const { user, showNotification, menuItems, menuSections, menuCategories } = useApp() as any;
 
   const [rows, setRows] = useState<DirectoryCustomer[]>([]);
   const [total, setTotal] = useState(0);
@@ -36,6 +37,9 @@ const Customers = () => {
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DirectoryCustomer | null>(null);
   const [deleting, setDeleting] = useState(false);
+  // فلتر المنيو (قسم/فئة/صنف): العملاء الذين طلبوا أصنافًا مطابقة، بإحصائيات منها فقط
+  const [menuFilter, setMenuFilter] = useState<MenuFilterValue>({ sectionIds: [], categoryIds: [], itemIds: [] });
+  const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
 
   const cur = localStorage.getItem('organizationCurrency') || 'EGP';
   const fmt = useCallback((n: number) => formatCurrencyUtil(Number(n) || 0, i18n.language, cur), [i18n.language, cur]);
@@ -62,7 +66,14 @@ const Customers = () => {
   const fetchPage = useCallback(async () => {
     setLoading(true);
     try {
-      const res: any = await (api as any).getDirectory({ page, limit: PAGE_LIMIT, search: debouncedSearch });
+      const res: any = await (api as any).getDirectory({
+        page,
+        limit: PAGE_LIMIT,
+        search: debouncedSearch,
+        menuSectionIds: menuFilter.sectionIds,
+        menuCategoryIds: menuFilter.categoryIds,
+        menuItemIds: menuFilter.itemIds,
+      });
       if (res?.success) {
         setRows(Array.isArray(res.data) ? res.data : []);
         setTotal(Number(res.total ?? 0));
@@ -76,7 +87,8 @@ const Customers = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, debouncedSearch, menuFilter.sectionIds.join(','), menuFilter.categoryIds.join(','), menuFilter.itemIds.join(',')]);
 
   useEffect(() => {
     if (canViewCustomers(user)) void fetchPage();
@@ -142,6 +154,40 @@ const Customers = () => {
     }
   };
 
+  const handleExport = async (format: 'pdf' | 'xlsx') => {
+    if (exporting) return;
+    if (!total) {
+      showNotification(t('customers.exportEmpty', 'لا يوجد عملاء للتصدير'), 'warning');
+      return;
+    }
+    setExporting(format);
+    try {
+      const blob: Blob = await (api as any).exportCustomers(format, debouncedSearch, {
+        menuSectionIds: menuFilter.sectionIds,
+        menuCategoryIds: menuFilter.categoryIds,
+        menuItemIds: menuFilter.itemIds,
+      });
+      const ext = format === 'pdf' ? 'pdf' : 'xlsx';
+      const base = t('customers.exportFileBase', 'قائمة-العملاء');
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${base}-${dayjs().format('YYYY-MM-DD')}.${ext}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showNotification(
+        t('customers.exportedOk', 'تم تصدير {{total}} عميل', { total: fmtInt(total) }),
+        'success'
+      );
+    } catch (e: any) {
+      showNotification(e?.message || t('customers.exportError', 'فشل تصدير قائمة العملاء'), 'error');
+    } finally {
+      setExporting(null);
+    }
+  };
+
   if (!canViewCustomers(user)) {
     return (
       <div className="p-3 sm:p-6 max-w-[1400px] mx-auto">
@@ -168,14 +214,34 @@ const Customers = () => {
               <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('customers.subtitle', 'دليل العملاء وإحصائيات طلباتهم')} · {fmtInt(total)}</p>
             </div>
           </div>
-          {canAddCustomer(user) ? (
+          <div className="flex items-center gap-2 flex-wrap">
             <button
-              onClick={openAdd}
-              className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white shadow transition-all"
+              onClick={() => void handleExport('pdf')}
+              disabled={!!exporting || loading || !total}
+              title={t('customers.exportPdfHint', 'تصدير قائمة العملاء الحالية كملف PDF')}
+              className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-sm font-bold bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-600 dark:text-red-300 border border-red-100 dark:border-red-900/40 transition-colors disabled:opacity-50"
             >
-              <Plus className="h-4 w-4" />{t('customers.add', 'عميل جديد')}
+              <FileDown className="h-4 w-4" />
+              {exporting === 'pdf' ? t('customers.exporting', 'جارٍ التصدير…') : t('customers.exportPdf', 'تصدير PDF')}
             </button>
-          ) : null}
+            <button
+              onClick={() => void handleExport('xlsx')}
+              disabled={!!exporting || loading || !total}
+              title={t('customers.exportExcelHint', 'تصدير قائمة العملاء الحالية كملف Excel')}
+              className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-sm font-bold bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-100 dark:border-emerald-900/40 transition-colors disabled:opacity-50"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              {exporting === 'xlsx' ? t('customers.exporting', 'جارٍ التصدير…') : t('customers.exportExcel', 'تصدير Excel')}
+            </button>
+            {canAddCustomer(user) ? (
+              <button
+                onClick={openAdd}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white shadow transition-all"
+              >
+                <Plus className="h-4 w-4" />{t('customers.add', 'عميل جديد')}
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {/* Summary */}
@@ -192,6 +258,15 @@ const Customers = () => {
             </div>
           ))}
         </div>
+
+        {/* فلتر المنيو: قسم ← فئة ← صنف (العملاء الذين طلبوا أصنافًا مطابقة) */}
+        <MenuHierarchyFilter
+          sections={menuSections}
+          categories={menuCategories}
+          items={menuItems}
+          value={menuFilter}
+          onChange={(v) => { setMenuFilter(v); setPage(1); }}
+        />
 
         {/* مناطق التوصيل — إدارتها هنا (الاختيار للطلب داخل نافذة الأصناف) */}
         <ZoneManager />

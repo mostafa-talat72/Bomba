@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { getDataActionsRef } from './dataActionsRef';
+import { safeGet, safeRemove, safeSet } from '../utils/safeStorage';
 
 interface NotificationType {
   message: string;
@@ -152,13 +153,13 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
     setIsLoggingOut(true);
 
-    const token = localStorage.getItem('token');
+    const token = safeGet('token');
     if (token) {
       try { api.logout(); } catch {}
     }
 
-    localStorage.removeItem('token');
-    localStorage.removeItem('refreshToken');
+    safeRemove('token');
+    safeRemove('refreshToken');
     api.clearToken();
     try {
       sessionStorage.removeItem('bombaExitGuard');
@@ -200,7 +201,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   useEffect(() => {
     const checkToken = () => {
-      const token = localStorage.getItem('token');
+      const token = safeGet('token');
       const path = window.location.pathname;
       const isVerifyEmail = path.startsWith('/verify-email');
       const isBillView = /^\/bill\/[a-fA-F0-9]{24}$/.test(path);
@@ -242,17 +243,36 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     const isBillView = /^\/bill\/[a-fA-F0-9]{24}$/.test(currentPath);
 
     const checkAuth = async () => {
+      // شبكة أمان مطلقة: مهما حدث (تعليق الجسر الأصلي/الشبكة) لا تبقى شاشة التحميل للأبد
+      const killer = setTimeout(() => {
+        try {
+          setIsLoading(false);
+        } catch {}
+      }, 20000);
       try {
-        const token = localStorage.getItem('token');
+        const token = safeGet('token');
         if (token) {
-          const response = await api.getMe();
+          // مهلة صريحة: fetch بلا timeout قد يعلق للأبد في WebView (خاصة أول تشغيل)
+          const timeoutMs = 12000;
+          let timer: any = null;
+          const timeoutP = new Promise((_, reject) => {
+            timer = setTimeout(() => reject({ __authTimeout: true }), timeoutMs);
+          });
+          let response: any;
+          try {
+            response = await Promise.race([api.getMe(), timeoutP]);
+          } finally {
+            try {
+              clearTimeout(timer);
+            } catch {}
+          }
 
           if (response.success && response.data?.user) {
             setUser(response.data.user);
             setIsAuthenticated(true);
           } else if (!response.success) {
-            localStorage.removeItem('token');
-            localStorage.removeItem('refreshToken');
+            safeRemove('token');
+            safeRemove('refreshToken');
             api.clearToken();
             setUser(null);
             setIsAuthenticated(false);
@@ -271,10 +291,14 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           setUser(null);
           setIsAuthenticated(false);
         }
-      } catch (error) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('refreshToken');
-        api.clearToken();
+      } catch (error: any) {
+        // المهلة ≠ جلسة فاسدة: لا نمسح التوكن، فقط نحرر الشاشة ونوجه للدخول (إعادة المحاولة لاحقًا)
+        const isTimeout = !!(error && (error as any).__authTimeout);
+        if (!isTimeout) {
+          safeRemove('token');
+          safeRemove('refreshToken');
+          api.clearToken();
+        }
         setUser(null);
         setIsAuthenticated(false);
 
@@ -282,10 +306,13 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         const isBillView = /^\/bill\/[a-fA-F0-9]{24}$/.test(currentPath);
 
         if (!isBillView && currentPath !== '/menu-view') {
-          showNotification(t('auth.sessionExpired'), 'error');
+          if (!isTimeout) showNotification(t('auth.sessionExpired'), 'error');
           navigate('/login', { replace: true });
         }
       } finally {
+        try {
+          clearTimeout(killer);
+        } catch {}
         setIsLoading(false);
       }
     };
@@ -303,7 +330,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     const fetchSubscription = async () => {
       try {
         setSubscriptionStatus('loading');
-        const token = localStorage.getItem('token');
+        const token = safeGet('token');
         const res = await fetch(`${(await import('../utils/apiBase')).API_BASE_URL}/api/billing/subscription/status`, {
           headers: token ? { Authorization: `Bearer ${token}` } : {}
         });
@@ -376,7 +403,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       const loginUser = response.data?.user;
       const token = response.data?.token;
       if (response.success && loginUser && token) {
-        localStorage.setItem('token', token);
+        safeSet('token', token);
         api.setToken(token);
         setUser(loginUser);
         setIsAuthenticated(true);
@@ -389,7 +416,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         api.getGeneralSettings().then(async (settingsRes) => {
           if (settingsRes.success && settingsRes.data?.language && window.i18n) {
             const lang = settingsRes.data.language;
-            localStorage.setItem('language', lang);
+            safeSet('language', lang);
             await window.i18n.changeLanguage(lang);
             const rtlLanguages = ['ar', 'he', 'fa', 'ur', 'ps', 'yi', 'sd', 'ug', 'dv', 'ku'];
             const isRTL = rtlLanguages.includes(lang);
@@ -398,16 +425,16 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
             document.documentElement.lang = lang;
           }
         }).catch(async () => {
-          const savedLanguage = localStorage.getItem('language') || 'ar';
+          const savedLanguage = safeGet('language') || 'ar';
           if (window.i18n) await window.i18n.changeLanguage(savedLanguage);
         });
 
         // طابعة — في الخلفية (المسار الصحيح /print/auto-detect بدون /api مكرر)
         api.post('/print/auto-detect', { deviceId: 'default' }).then((printerRes: any) => {
           if (printerRes.data?.success && printerRes.data?.printer) {
-            showNotification(`تم اكتشاف الطابعة تلقائيًا: ${printerRes.data.printer.name || printerRes.data.printer.path}`, 'success');
+            showNotification(t('toast.printer.autoDetected', { name: printerRes.data.printer.name || printerRes.data.printer.path }), 'success');
           } else if (printerRes.data?.printers && printerRes.data.printers.length > 1) {
-            showNotification(`تم العثور على ${printerRes.data.printers.length} طابعات متصلة، يرجى اختيار واحدة من الإعدادات`, 'info');
+            showNotification(t('toast.printer.multipleFound', { count: printerRes.data.printers.length }), 'info');
           }
         }).catch((printerError) => { console.error('Auto-detect printer error:', printerError); });
 

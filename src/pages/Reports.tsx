@@ -9,18 +9,32 @@ import enUS_antd from 'antd/locale/en_US';
 import frFR from 'antd/locale/fr_FR';
 import dayjs, { Dayjs } from 'dayjs';
 import { workdayRange, getOrgWallDate } from '../utils/workday';
+import { safeGetJSON } from '../utils/safeStorage';
 import 'dayjs/locale/ar';
 import 'dayjs/locale/en';
 import 'dayjs/locale/fr';
 import customParseFormat from 'dayjs/plugin/customParseFormat';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from 'recharts';
-import { exportReportToPDF, generatePDFFilename } from '../utils/pdfExport';
+import { FileDown, FileSpreadsheet } from 'lucide-react';
+import { api } from '../services/api';
 import { useTranslation } from 'react-i18next';
 import { formatDecimal, formatCurrency as formatCurrencyUtil, replaceAMPM } from '../utils/formatters';
 import { useCurrency } from '../hooks/useCurrency';
 import { canExportReports, canEditDateFilters, getMaxDateRangeDays, isDateRangeAllowed } from '../utils/permissionHelper';
 import { useOrganization } from '../context/OrganizationContext';
 import { PaymentsByMethodCards, DrawerBreakdownCards, DeliveryFeesCards } from '../components/reports/PaymentsByMethodCards';
+
+type ReportExportType = 'sales' | 'financial' | 'sessions' | 'inventory' | 'peakHours' | 'staffPerformance' | 'all';
+
+const REPORT_EXPORT_NAMES: Record<ReportExportType, string> = {
+  sales: 'تقرير-المبيعات',
+  financial: 'التقرير-المالي',
+  sessions: 'تقرير-الجلسات',
+  inventory: 'تقرير-المخزون',
+  peakHours: 'تقرير-ساعات-الذروة',
+  staffPerformance: 'تقرير-أداء-الموظفين',
+  all: 'التقرير-الشامل',
+};
 
 // Configure dayjs
 dayjs.extend(customParseFormat);
@@ -907,7 +921,7 @@ const StaffPerformanceTable = ({ data, t, i18n, formatCurrency }: { data: StaffP
 
 const Reports = () => {
   const { t, i18n } = useTranslation();
-  const { getSalesReport, getSessionsReport, getInventoryReport, getFinancialReport, exportReportToExcel, showNotification } = useApp();
+  const { getSalesReport, getSessionsReport, getInventoryReport, getFinancialReport, showNotification } = useApp();
   const { currency: orgCurrency } = useOrganization();
 
   // Helper function to format currency with organization settings
@@ -939,6 +953,7 @@ const Reports = () => {
 
   // تعديل الفلاتر لمن يملك صلاحية تعديل التواريخ (المدير/المالك ضمناً)
   const { user } = useAuth();
+  const [exporting, setExporting] = useState<string | null>(null);
   const canEditFilters = canEditDateFilters(user as any);
 
   // حد أقصى لطول الفترة المختارة حسب المستخدم (مثال: يومان)
@@ -1180,7 +1195,7 @@ const Reports = () => {
       setLoading(true);
 
       // إضافة معرف المنشأة من بيانات المستخدم الحالي
-      const userData = JSON.parse(localStorage.getItem('user') || '{}');
+      const userData = safeGetJSON<any>('user', {});
       const establishmentId = userData.establishmentId || 'default-establishment';
 
       // إنشاء كائن لجمع النتائج
@@ -1243,7 +1258,7 @@ const Reports = () => {
 
       // إظهار إشعار في حالة وجود أخطاء
       if (errors.length > 0) {
-        showNotification(`تم تحميل التقارير مع ${errors.length} أخطاء`, 'warning');
+        showNotification(t('toast.reports.loadedWithErrors', { count: errors.length }), 'warning');
       }
 
     } catch (error) {
@@ -1367,72 +1382,43 @@ const Reports = () => {
 
   const totalRevenue = basicStats.revenue;
 
-  // Export PDF function
-  const handleExportPDF = useCallback(async (reportType: 'sales' | 'financial' | 'sessions' | 'inventory') => {
+  // تصدير احترافي من السيرفر (PDF / Excel) بنفس بيانات الفلتر الحالي.
+  const handleExport = useCallback(async (format: 'pdf' | 'xlsx', reportType: ReportExportType = 'all') => {
     if (!canExportReports(user)) { showNotification(t('common.permissionDenied'), 'error'); return; }
+    if (exporting) return;
+    setExporting(`${reportType}-${format}`);
     try {
       const filter = buildFilter();
-      
-      // Get the appropriate data based on report type
-      let data: any;
-      let dateRange = {
-        startDate: filter.startDate as string || new Date().toISOString(),
-        endDate: filter.endDate as string || new Date().toISOString(),
-      };
+      const blob = format === 'pdf'
+        ? await api.exportReportToPDF(reportType, filter)
+        : await api.exportReportToExcel(reportType, filter);
 
-      switch (reportType) {
-        case 'sales':
-          data = reports.sales;
-          break;
-        case 'financial':
-          data = reports.financial;
-          break;
-        case 'sessions':
-          data = reports.sessions;
-          break;
-        case 'inventory':
-          data = reports.inventory;
-          break;
-      }
+      const base = REPORT_EXPORT_NAMES[reportType] || 'تقرير';
+      const start = filter.startDate ? dayjs(filter.startDate).format('YYYY-MM-DD') : dayjs().format('YYYY-MM-DD');
+      const end = filter.endDate ? dayjs(filter.endDate).format('YYYY-MM-DD') : start;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${base}-${start}-${end}.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
 
-      if (!data) {
-        showNotification(t('reports.errors.noDataToExport'), 'warning');
-        return;
-      }
-
-      const filename = generatePDFFilename(reportType, dateRange, i18n.language);
-      
-      await exportReportToPDF({
-        reportType,
-        data,
-        dateRange,
-        organizationName: 'MTE Systems', // يمكنك تغيير هذا ليكون ديناميكي
-        filename,
-        language: i18n.language,
-        translations: t,
-      });
-
-      showNotification(t('reports.success.exportPDF'), 'success');
-    } catch (error) {
-      console.error('PDF Export Error:', error);
-      showNotification(t('reports.errors.exportPDF'), 'error');
+      showNotification(
+        format === 'pdf' ? t('reports.success.exportPDF') : t('reports.success.exportExcel'),
+        'success'
+      );
+    } catch (error: any) {
+      console.error('Report export error:', error);
+      showNotification(
+        error?.message || (format === 'pdf' ? t('reports.errors.exportPDF') : t('reports.errors.exportExcel')),
+        'error'
+      );
+    } finally {
+      setExporting(null);
     }
-  }, [reports, buildFilter, showNotification, t, i18n.language, user]);
-
-  // Keep old Excel export for backward compatibility
-  const handleExport = useCallback(async (
-    exportFunc: (reportType: string, filter: Record<string, unknown>) => Promise<void>,
-    reportType: string
-  ) => {
-    if (!canExportReports(user)) { showNotification(t('common.permissionDenied'), 'error'); return; }
-    try {
-      const filter = buildFilter();
-      await exportFunc(reportType, filter);
-      showNotification(t('reports.success.exportExcel'), 'success');
-    } catch {
-      showNotification(t('reports.errors.exportExcel'), 'error');
-    }
-  }, [buildFilter, showNotification, t, user]);
+  }, [buildFilter, exporting, showNotification, t, user]);
 
   const renderFilterControls = () => {
     return (
@@ -1706,18 +1692,22 @@ const Reports = () => {
               <span>{t('reports.refresh')}</span>
             </button>
             <button
-              onClick={() => handleExportPDF('sales')}
-              className="w-full md:w-auto flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 font-medium"
+              onClick={() => void handleExport('pdf', 'all')}
+              disabled={!!exporting || loading}
+              title={t('reports.exportPDFHint', 'تصدير التقرير الشامل كملف PDF')}
+              className="w-full md:w-auto flex items-center justify-center gap-2 px-4 py-2.5 bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-600 dark:text-red-300 border border-red-100 dark:border-red-900/40 rounded-xl shadow-md font-bold transition-colors disabled:opacity-50"
             >
-              <Printer className="w-5 h-5" />
-              <span>{t('reports.print')}</span>
+              <FileDown className="w-5 h-5" />
+              <span>{exporting === 'all-pdf' ? t('reports.exporting', 'جارٍ التصدير…') : t('reports.exportPDF', 'تصدير PDF')}</span>
             </button>
             <button
-              onClick={() => handleExport(exportReportToExcel, 'all')}
-              className="w-full md:w-auto flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 dark:from-orange-600 dark:to-orange-700 dark:hover:from-orange-700 dark:hover:to-orange-800 text-white rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 font-medium border-0"
+              onClick={() => void handleExport('xlsx', 'all')}
+              disabled={!!exporting || loading}
+              title={t('reports.exportExcelHint', 'تصدير التقرير الشامل كملف Excel')}
+              className="w-full md:w-auto flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-100 dark:border-emerald-900/40 rounded-xl shadow-md font-bold transition-colors disabled:opacity-50"
             >
-              <Download className="w-5 h-5" />
-              <span>{t('reports.exportExcel')}</span>
+              <FileSpreadsheet className="w-5 h-5" />
+              <span>{exporting === 'all-xlsx' ? t('reports.exporting', 'جارٍ التصدير…') : t('reports.exportExcel', 'تصدير Excel')}</span>
             </button>
           </div>
         </div>
@@ -1880,10 +1870,10 @@ const Reports = () => {
             <span>{t('reports.sections.topProductsBySection')}</span>
           </h2>
           <div className="flex gap-2">
-            <button onClick={() => handleExport(exportReportToExcel, 'sales')} className="text-gray-500 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors" title={t('reports.exportExcel')}>
+            <button onClick={() => handleExport('xlsx', 'sales')} className="text-gray-500 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors" title={t('reports.exportExcel')}>
               <Download className="h-5 w-5" />
             </button>
-            <button onClick={() => handleExportPDF('sales')} className="text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors" title={t('reports.exportPDF')}>
+            <button onClick={() => handleExport('pdf', 'sales')} className="text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors" title={t('reports.exportPDF')}>
               <Printer className="h-5 w-5" />
             </button>
           </div>
@@ -1910,10 +1900,10 @@ const Reports = () => {
                 {t('reports.sections.playstationSessions')}
               </h3>
               <div className="flex gap-2">
-                <button onClick={() => handleExport(exportReportToExcel, 'sessions')} className="text-gray-500 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400 p-1" title={t('reports.exportExcel')}>
+                <button onClick={() => handleExport('xlsx', 'sessions')} className="text-gray-500 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400 p-1" title={t('reports.exportExcel')}>
                   <Download className="h-5 w-5" />
                 </button>
-                <button onClick={() => handleExportPDF('sessions')} className="text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 p-1" title={t('reports.exportPDF')}>
+                <button onClick={() => handleExport('pdf', 'sessions')} className="text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 p-1" title={t('reports.exportPDF')}>
                   <Printer className="h-5 w-5" />
                 </button>
               </div>
@@ -1933,10 +1923,10 @@ const Reports = () => {
                 {t('reports.sections.computerSessions')}
               </h3>
               <div className="flex gap-2">
-                <button onClick={() => handleExport(exportReportToExcel, 'sessions')} className="text-gray-500 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400 p-1" title={t('reports.exportExcel')}>
+                <button onClick={() => handleExport('xlsx', 'sessions')} className="text-gray-500 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400 p-1" title={t('reports.exportExcel')}>
                   <Download className="h-5 w-5" />
                 </button>
-                <button onClick={() => handleExportPDF('sessions')} className="text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 p-1" title={t('reports.exportPDF')}>
+                <button onClick={() => handleExport('pdf', 'sessions')} className="text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 p-1" title={t('reports.exportPDF')}>
                   <Printer className="h-5 w-5" />
                 </button>
               </div>
@@ -1954,8 +1944,8 @@ const Reports = () => {
       {/* Peak Hours Analysis */}
       <ReportSection 
         title={t('reports.sections.peakHoursAnalysis')} 
-        onExportExcel={() => handleExport(exportReportToExcel, 'peakHours')} 
-        onExportPDF={() => handleExportPDF('sales')}
+        onExportExcel={() => handleExport('xlsx', 'peakHours')} 
+        onExportPDF={() => handleExport('pdf', 'peakHours')}
         t={t}
       >
         <PeakHoursChart 
@@ -1969,8 +1959,8 @@ const Reports = () => {
       {/* Staff Performance */}
       <ReportSection 
         title={t('reports.sections.staffPerformance')} 
-        onExportExcel={() => handleExport(exportReportToExcel, 'staffPerformance')} 
-        onExportPDF={() => handleExportPDF('sales')}
+        onExportExcel={() => handleExport('xlsx', 'staffPerformance')} 
+        onExportPDF={() => handleExport('pdf', 'staffPerformance')}
         t={t}
       >
         <StaffPerformanceTable 
@@ -1989,10 +1979,10 @@ const Reports = () => {
             <span>{t('reports.sections.financialSummary')}</span>
           </h2>
           <div className="flex gap-2">
-            <button onClick={() => handleExport(exportReportToExcel, 'financial')} className="text-gray-500 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors" title={t('reports.exportExcel')}>
+            <button onClick={() => handleExport('xlsx', 'financial')} className="text-gray-500 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors" title={t('reports.exportExcel')}>
               <Download className="h-5 w-5" />
             </button>
-            <button onClick={() => handleExportPDF('financial')} className="text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors" title={t('reports.exportPDF')}>
+            <button onClick={() => handleExport('pdf', 'financial')} className="text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors" title={t('reports.exportPDF')}>
               <Printer className="h-5 w-5" />
             </button>
           </div>
@@ -2066,7 +2056,7 @@ const Reports = () => {
       </div>
 
       {/* Inventory Summary */}
-      <ReportSection title={t('reports.sections.inventorySummary')} onExportExcel={() => handleExport(exportReportToExcel, 'inventory')} onExportPDF={() => handleExportPDF('inventory')} t={t}>
+      <ReportSection title={t('reports.sections.inventorySummary')} onExportExcel={() => handleExport('xlsx', 'inventory')} onExportPDF={() => handleExport('pdf', 'inventory')} t={t}>
         {reports.inventory && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <FinancialStat

@@ -26,6 +26,20 @@ const getEmailConfig = () => {
     return { host, user, pass, port };
 };
 
+// حدود زمنية للاتصال بخادم البريد حتى لا تعلّق المحاولة عند انقطاع الشبكة
+const EMAIL_CONNECTION_TIMEOUT_MS = Math.max(
+    5000,
+    parseInt(process.env.EMAIL_CONNECTION_TIMEOUT_MS || "20000", 10) || 20000
+);
+const EMAIL_GREETING_TIMEOUT_MS = Math.max(
+    5000,
+    parseInt(process.env.EMAIL_GREETING_TIMEOUT_MS || "20000", 10) || 20000
+);
+const EMAIL_SOCKET_TIMEOUT_MS = Math.max(
+    10000,
+    parseInt(process.env.EMAIL_SOCKET_TIMEOUT_MS || "60000", 10) || 60000
+);
+
 // Create email transporter
 const createTransporter = () => {
     if (!nodemailer) {
@@ -67,6 +81,9 @@ const createTransporter = () => {
             tls: {
                 rejectUnauthorized: false,
             },
+            connectionTimeout: EMAIL_CONNECTION_TIMEOUT_MS,
+            greetingTimeout: EMAIL_GREETING_TIMEOUT_MS,
+            socketTimeout: EMAIL_SOCKET_TIMEOUT_MS,
         });
         
         Logger.info(`Email transporter created successfully`, {
@@ -100,6 +117,9 @@ export const sendEmail = async (options) => {
                     user,
                     pass,
                 },
+                connectionTimeout: EMAIL_CONNECTION_TIMEOUT_MS,
+                greetingTimeout: EMAIL_GREETING_TIMEOUT_MS,
+                socketTimeout: EMAIL_SOCKET_TIMEOUT_MS,
             });
             Logger.info("Using fallback email transporter");
         } catch (fallbackError) {
@@ -723,7 +743,7 @@ export const sendDailyReport = async (reportData, adminEmails, pdfBuffer = null,
                 organizationName: reportData.organizationName,
             },
         });
-        return;
+        return [];
     }
 
     try {
@@ -741,7 +761,7 @@ export const sendDailyReport = async (reportData, adminEmails, pdfBuffer = null,
 
         if (normalizedEmails.length === 0) {
             Logger.warn("No valid emails after normalization", { adminEmails });
-            return;
+            return [];
         }
 
         Logger.info("Normalized email list", {
@@ -751,20 +771,28 @@ export const sendDailyReport = async (reportData, adminEmails, pdfBuffer = null,
         });
 
         // Send email to each admin with PDF attachment in their preferred language
+        // Cache one generated PDF per language (avoid regenerating per recipient).
+        const pdfCache = new Map();
+        const hasMultipleLanguages = new Set(normalizedEmails.map(e => e.language)).size > 1;
+        const getPdfForLanguage = async (lang) => {
+            if (!pdfCache.has(lang)) {
+                const { generateDailyReportPDF } = await import('./pdfGenerator.js');
+                pdfCache.set(lang, await generateDailyReportPDF(reportData, lang, currency));
+                Logger.info("Generated PDF for specific language", {
+                    language: lang,
+                    pdfSize: pdfCache.get(lang).length
+                });
+            }
+            return pdfCache.get(lang);
+        };
+
         const sendPromises = normalizedEmails.map(async ({ email, language }) => {
             try {
-                // Generate PDF for this specific language if not provided or if we have multiple languages
                 let recipientPdfBuffer = pdfBuffer;
-                const hasMultipleLanguages = new Set(normalizedEmails.map(e => e.language)).size > 1;
-                
-                if (!pdfBuffer || hasMultipleLanguages) {
-                    const { generateDailyReportPDF } = await import('./pdfGenerator.js');
-                    recipientPdfBuffer = await generateDailyReportPDF(reportData, language, currency);
-                    Logger.info("Generated PDF for specific language", {
-                        email,
-                        language,
-                        pdfSize: recipientPdfBuffer.length
-                    });
+                if (!pdfBuffer) {
+                    recipientPdfBuffer = await getPdfForLanguage(language);
+                } else if (hasMultipleLanguages && language !== defaultLanguage) {
+                    recipientPdfBuffer = await getPdfForLanguage(language);
                 }
 
                 // Generate payroll summary PDF if data is available
@@ -910,7 +938,7 @@ export const sendDailyReport = async (reportData, adminEmails, pdfBuffer = null,
                     error: error.message,
                     stack: error.stack,
                 });
-                return { email, language, success: false, error: error.message };
+                return { email, language, success: false, error: error.message, code: error.code, responseCode: error.responseCode };
             }
         });
 
@@ -957,7 +985,7 @@ export const sendMonthlyReport = async (reportData, adminEmails, language = 'ar'
             results.push({ email, language: lang, success: true });
         } catch (error) {
             Logger.error("Failed to send monthly report", { email, error: error.message });
-            results.push({ email, language: lang, success: false, error: error.message });
+            results.push({ email, language: lang, success: false, error: error.message, code: error.code, responseCode: error.responseCode });
         }
     }
     return results;

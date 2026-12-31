@@ -5,7 +5,8 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist'] },
+  // dist: build output — .kilo: agent worktrees — desktop/mobile: separate npm packages
+  { ignores: ['dist', 'node_modules', '.kilo', 'desktop', 'mobile', 'backups', 'server/backups'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],

@@ -142,9 +142,16 @@ export default function ItemPartialPayModal({ bill, onClose, onSuccess, onRefres
     () => items.filter(it => (Number(it.paidQuantity) || 0) > 0),
     [items]
   );
+  // المبلغ المحصّل فعلًا = مجموع سجل الدفعات (الصافي بعد الخصم) — وليس السعر الأصلي
+  const paidLineFor = (it: any) => {
+    const es = entriesFor(it);
+    if (es.length > 0) return r2c(es.reduce((s, { h }) => s + (Number(h.amount) || 0), 0));
+    return r2c(rowNetUnit(it) * (Number(it.paidQuantity) || 0));
+  };
   const paidTotal = useMemo(
-    () => paidItems.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.paidQuantity) || 0), 0),
-    [paidItems]
+    () => r2c(paidItems.reduce((s, it) => s + paidLineFor(it), 0)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [paidItems, billPayments]
   );
 
   const setQtyDirect = (id: string, raw: string, rem: number) => {
@@ -331,7 +338,7 @@ export default function ItemPartialPayModal({ bill, onClose, onSuccess, onRefres
                   )}
                   {paidItems.map((it: any) => {
                     const pq = Number(it.paidQuantity) || 0;
-                    const line = (Number(it.price) || 0) * pq;
+                    const line = paidLineFor(it);
                     const entries = entriesFor(it);
                     const expanded = !!expandedPaid[it.id];
                     return (
@@ -346,7 +353,7 @@ export default function ItemPartialPayModal({ bill, onClose, onSuccess, onRefres
                             {it.name}{it.variant ? <span className="text-purple-600 dark:text-purple-300"> ({it.variant})</span> : null}
                             {canEditPaid && entries.length > 0 && <span className="ms-1 text-[10px] text-blue-500">✎</span>}
                           </div>
-                          <div className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">{num(pq)} × {num(Number(it.price) || 0)} = {num(line)}</div>
+                          <div className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">{num(pq)} × {num(pq > 0 ? r2c(line / pq) : 0)} = {num(line)}</div>
                         </button>
                         {expanded && (
                           <div className="mt-1.5 space-y-1.5 border-t border-emerald-200 dark:border-emerald-800 pt-1.5">

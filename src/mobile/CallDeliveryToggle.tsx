@@ -14,6 +14,7 @@ import {
   requestPerms,
 } from './callState';
 import { safeGet, safeSet } from '../utils/safeStorage';
+import { getLocaleFromLanguage } from '../utils/localeMapper';
 
 const RATIONALE_KEY = 'mte.permRationaleDone';
 
@@ -26,7 +27,7 @@ const RATIONALE_KEY = 'mte.permRationaleDone';
  * + زر تجربة + سجل تشخيص حي.
  */
 const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [on, setOn] = useState(() => isCallDeliveryEnabled(userId));
   const [status, setStatus] = useState('');
   const [testing, setTesting] = useState(false);
@@ -95,36 +96,54 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
         const act = safeGet('mte.lastActivation');
         const sock = safeGet('mte.lastSockEmit');
         const sockErr = safeGet('mte.sockErr');
+        const loc = getLocaleFromLanguage(i18n.language);
         let s = '';
         if (sockErr) {
           try {
             const e = JSON.parse(sockErr);
-            const when = e?.at ? new Date(e.at).toLocaleTimeString('ar-EG') : '';
-            s += e?.ok ? `القناة: 🟢 متصلة ${when}\n` : `القناة: 🔴 ${String(e?.msg || 'فشل')} ${when}\n`;
+            const when = e?.at ? new Date(e.at).toLocaleTimeString(loc) : '';
+            s += e?.ok
+              ? t('mobile.callDelivery.diag.channelOk', { when })
+              : t('mobile.callDelivery.diag.channelFail', {
+                  msg: String(e?.msg || t('mobile.callDelivery.diag.failed')),
+                  when,
+                });
           } catch {}
         }
         if (act) {
           try {
             const a = JSON.parse(act);
-            const when = a?.at ? new Date(a.at).toLocaleTimeString('ar-EG') : '';
-            s += `آخر تفعيل: ${a?.ok ? '✅' : '❌'} ${String(a?.reason || '')} ${when}\n`;
+            const when = a?.at ? new Date(a.at).toLocaleTimeString(loc) : '';
+            s += t('mobile.callDelivery.diag.lastActivation', {
+              status: a?.ok ? '✅' : '❌',
+              reason: String(a?.reason || ''),
+              when,
+            });
           } catch {}
         }
         if (sock) {
           try {
             const e = JSON.parse(sock);
-            const when = e?.at ? new Date(e.at).toLocaleTimeString('ar-EG') : '';
-            s += `آخر إرسال: ${String(e?.type || '?')} ${e?.connected ? '✅ متصل' : '❌ غير متصل'} ${when}\n`;
+            const when = e?.at ? new Date(e.at).toLocaleTimeString(loc) : '';
+            s += t('mobile.callDelivery.diag.lastSend', {
+              type: String(e?.type || '?'),
+              state: e?.connected ? t('mobile.callDelivery.diag.connected') : t('mobile.callDelivery.diag.disconnected'),
+              when,
+            });
           } catch {}
         }
         if (ev) {
           try {
             const e = JSON.parse(ev);
-            const when = e?.at ? new Date(e.at).toLocaleTimeString('ar-EG') : '';
-            s += `آخر حدث نظام: ${String(e?.state || '?')} ${String(e?.number || '')} ${when}`;
+            const when = e?.at ? new Date(e.at).toLocaleTimeString(loc) : '';
+            s += t('mobile.callDelivery.diag.lastSystemEvent', {
+              state: String(e?.state || '?'),
+              number: String(e?.number || ''),
+              when,
+            });
           } catch {}
         }
-        if (!s) s = 'لا أحداث بعد — فعّل المفتاح ثم اتصل بالهاتف';
+        if (!s) s = t('mobile.callDelivery.diag.noEvents');
         setDiag(s);
       } catch {}
     };
@@ -134,16 +153,16 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
       document.removeEventListener('visibilitychange', onVis);
       clearInterval(id);
     };
-  }, [refreshPerms]);
+  }, [refreshPerms, t, i18n]);
 
   if (!isNativeAndroid() || !userId) return null;
 
   const activate = async () => {
     if (!isCallStateAvailable()) {
-      setStatus('❌ الإضافة الأصلية غير موجودة — أعد تثبيت التطبيق من أحدث APK');
+      setStatus(t('mobile.callDelivery.status.nativeMissing'));
       return;
     }
-    setStatus('⏳ جارٍ تفعيل مستمع المكالمات...');
+    setStatus(t('mobile.callDelivery.status.activating'));
     const r = await startCallListeningDetailed();
     // إذن الرد يُطلب منفصلًا (الدفعة الثلاثية تفشل ذريًا على بعض الأجهزة)
     // ثم إذن الإشعارات (للشاشة المقفلة) — كل على حدة
@@ -160,13 +179,13 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
     try {
       safeSet('mte.lastActivation', JSON.stringify({ ok: r.ok, reason: r.reason, at: Date.now() }));
     } catch {}
-    setStatus(r.ok ? '✅ مستمع المكالمات نشط' : `❌ فشل التفعيل: ${r.reason}`);
+    setStatus(r.ok ? t('mobile.callDelivery.status.active') : t('mobile.callDelivery.status.failed', { reason: r.reason }));
     await refreshPerms();
   };
 
   // طلب إذن واحد بالاسم من داخل التطبيق (زر "طلب" بجانب كل إذن مرفوض)
   const requestOne = async (alias: string) => {
-    setStatus(`⏳ طلب الإذن (${alias})...`);
+    setStatus(t('mobile.callDelivery.status.requestingPermission', { alias }));
     try {
       await requestPerms([alias]);
     } catch {}
@@ -184,8 +203,8 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
       const granted = g && (g as any)[key] === 'GRANTED';
       setStatus(
         granted
-          ? `✅ تم منح الإذن (${alias})`
-          : '⚠️ لم يظهر حوار النظام أو رُفض — الإذن مرفوض نهائيًا: استخدم زر الإعدادات بالأسفل'
+          ? t('mobile.callDelivery.status.permissionGranted', { alias })
+          : t('mobile.callDelivery.status.permissionDenied')
       );
     } catch {}
   };
@@ -195,6 +214,10 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
     setOn(next);
     setCallDeliveryEnabled(userId, next);
     setStatus('');
+    // إيقاظ المراقب ليعيد التهيئة فورًا (بلا إعادة تشغيل التطبيق)
+    try {
+      window.dispatchEvent(new CustomEvent('mte:call-toggle-changed', { detail: { on: next } }));
+    } catch {}
     if (next) {
       await activate();
     } else {
@@ -224,9 +247,9 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
       window.dispatchEvent(
         new CustomEvent('mte:test-incoming-call', { detail: { number: '01012345678' } })
       );
-      setStatus('📞 أُرسلت مكالمة تجريبية — إن ظهرت النافذة فالسلسلة سليمة والمشكلة في استقبال الشبكة الأصلية');
+      setStatus(t('mobile.callDelivery.status.testSent'));
     } catch {
-      setStatus('❌ تعذر إرسال التجربة');
+      setStatus(t('mobile.callDelivery.status.testFailed'));
     } finally {
       setTimeout(() => setTesting(false), 1000);
     }
@@ -246,11 +269,17 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
             onClick={() => void requestOne(alias)}
             className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors"
           >
-            طلب
+            {t('mobile.callDelivery.request')}
           </button>
         ) : null}
         <span className={`text-xs font-bold ${ok ? 'text-emerald-600' : unsupported ? 'text-gray-400' : notAsked ? 'text-amber-600' : 'text-red-600'}`}>
-          {ok ? '✅ ممنوح' : unsupported ? '📵 غير مدعوم (أقل من أندرويد 8)' : notAsked ? '⏳ لم يُطلب' : '❌ مرفوض'}
+          {ok
+            ? t('mobile.callDelivery.granted')
+            : unsupported
+              ? t('mobile.callDelivery.unsupportedVersion')
+              : notAsked
+                ? t('mobile.callDelivery.notRequested')
+                : t('mobile.callDelivery.denied')}
         </span>
       </div>
     );
@@ -292,43 +321,43 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
         {t('mobile.callDelivery.hint', 'عند رنين الهاتف والتطبيق مفتوح سيُقترح إنشاء طلب دليفري برقم المتصل — وأنت تكمل الباقي.')}
       </p>
       <p className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-1 font-bold">
-        🛡️ الحماية الدائمة: تعمل الميزة حتى بعد إغلاق التطبيق بالسحب (خدمة أمامية + تنبيه ملء الشاشة) — الإيقاف من هذا المفتاح فقط.
+        {t('mobile.callDelivery.persistentProtection')}
       </p>
 
       {needRationale && (
         <div className="mt-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-3">
-          <p className="text-xs font-bold text-amber-800 dark:text-amber-200 mb-1">📋 لماذا يحتاج التطبيق هذين الإذنين؟</p>
-          <p className="text-xs text-amber-700 dark:text-amber-300">• <b>الهاتف</b>: ليشعر بلحظة الرنين فقط.</p>
-          <p className="text-xs text-amber-700 dark:text-amber-300">• <b>سجل المكالمات</b>: لقراءة رقم المتصل واقتراحه في طلب الدليفري.</p>
-          <p className="text-xs text-amber-700 dark:text-amber-300">• <b>الرد على المكالمات</b>: للرد التلقائي لحظة ضغط "إنشاء دليفري".</p>
-          <p className="text-xs text-amber-700 dark:text-amber-300">• <b>الإشعارات</b>: لتنبيه ملء الشاشة وإيقاظ الشاشة المقفلة.</p>
-          <p className="text-xs text-amber-700 dark:text-amber-300">لا تسجيل ولا تنصت — الرقم يُستخدم لملء الطلب فقط.</p>
+          <p className="text-xs font-bold text-amber-800 dark:text-amber-200 mb-1">{t('mobile.callDelivery.rationaleTitle')}</p>
+          <p className="text-xs text-amber-700 dark:text-amber-300">{t('mobile.callDelivery.rationalePhone')}</p>
+          <p className="text-xs text-amber-700 dark:text-amber-300">{t('mobile.callDelivery.rationaleCallLog')}</p>
+          <p className="text-xs text-amber-700 dark:text-amber-300">{t('mobile.callDelivery.rationaleAnswer')}</p>
+          <p className="text-xs text-amber-700 dark:text-amber-300">{t('mobile.callDelivery.rationaleNotifications')}</p>
+          <p className="text-xs text-amber-700 dark:text-amber-300">{t('mobile.callDelivery.rationaleNoRecording')}</p>
           <button
             type="button"
             onClick={acceptRationale}
             className="mt-2 w-full px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold transition-colors"
           >
-            فهمت — اطلب الأذونات وفعّل التنبيه
+            {t('mobile.callDelivery.acceptRationale')}
           </button>
         </div>
       )}
 
       {perms && (
         <div className="mt-2">
-          {permRow('📞 إذن الهاتف (رصد الرنين)', perms.phoneState, 'phone-state')}
-          {permRow('📒 إذن سجل المكالمات (رقم المتصل)', perms.callLog, 'call-log')}
-          {permRow('📲 إذن الرد التلقائي (الرد عند الإنشاء)', perms.answerCalls, 'answer-calls')}
-          {permRow('🔔 إذن الإشعارات (التنبيه والشاشة المقفلة)', perms.notifications, 'notifications')}
+          {permRow(t('mobile.callDelivery.permPhone'), perms.phoneState, 'phone-state')}
+          {permRow(t('mobile.callDelivery.permCallLog'), perms.callLog, 'call-log')}
+          {permRow(t('mobile.callDelivery.permAnswer'), perms.answerCalls, 'answer-calls')}
+          {permRow(t('mobile.callDelivery.permNotifications'), perms.notifications, 'notifications')}
         </div>
       )}
 
       {extras && (
         <div className="mt-2 rounded-lg border border-blue-200 dark:border-blue-800 p-2">
-          <p className="text-xs font-bold text-blue-700 dark:text-blue-300 mb-1">⚙️ إعدادات مساعدة (اختيارية)</p>
+          <p className="text-xs font-bold text-blue-700 dark:text-blue-300 mb-1">{t('mobile.callDelivery.extrasTitle')}</p>
           <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-white dark:bg-gray-800">
-            <span className="text-xs text-gray-700 dark:text-gray-200">🔋 بطارية غير مقيدة</span>
+            <span className="text-xs text-gray-700 dark:text-gray-200">{t('mobile.callDelivery.batteryLabel')}</span>
             <span className={`text-xs font-bold ${extras.batteryUnrestricted ? 'text-emerald-600' : 'text-amber-600'}`}>
-              {extras.batteryUnrestricted ? '✅ مفعّلة' : '⏳ مقيدة'}
+              {extras.batteryUnrestricted ? t('mobile.callDelivery.batteryUnrestricted') : t('mobile.callDelivery.batteryRestricted')}
             </span>
           </div>
           {!extras.batteryUnrestricted && (
@@ -337,13 +366,13 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
               onClick={() => void requestBatteryUnrestricted().then(() => refreshPerms())}
               className="mt-1 w-full px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors"
             >
-              طلب عدم تقييد البطارية
+              {t('mobile.callDelivery.requestBattery')}
             </button>
           )}
           <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-white dark:bg-gray-800 mt-1">
-            <span className="text-xs text-gray-700 dark:text-gray-200">🪟 الظهور فوق التطبيقات</span>
+            <span className="text-xs text-gray-700 dark:text-gray-200">{t('mobile.callDelivery.overlayLabel')}</span>
             <span className={`text-xs font-bold ${extras.overlay ? 'text-emerald-600' : 'text-amber-600'}`}>
-              {extras.overlay ? '✅ ممنوح' : '⏳ غير ممنوح'}
+              {extras.overlay ? t('mobile.callDelivery.overlayGranted') : t('mobile.callDelivery.overlayNotGranted')}
             </span>
           </div>
           {!extras.overlay && (
@@ -352,7 +381,7 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
               onClick={() => void requestOverlayPermission().then(() => refreshPerms())}
               className="mt-1 w-full px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors"
             >
-              منح الظهور فوق التطبيقات
+              {t('mobile.callDelivery.grantOverlay')}
             </button>
           )}
         </div>
@@ -364,7 +393,7 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
           onClick={() => void openAppSettings()}
           className="mt-2 w-full px-3 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-bold transition-colors"
         >
-          ⚙️ فتح إعدادات التطبيق لمنح الإذن المرفوض
+          {t('mobile.callDelivery.openSettings')}
         </button>
       )}
 
@@ -372,7 +401,7 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
         <p className="text-xs font-bold mt-2 text-gray-700 dark:text-gray-200">{status}</p>
       ) : null}
       <pre
-        dir="ltr"
+        dir="auto"
         className="text-[11px] mt-2 whitespace-pre-wrap text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 rounded-lg px-2 py-1.5"
       >
         {diag}
@@ -384,7 +413,7 @@ const CallDeliveryToggle: React.FC<{ userId: string }> = ({ userId }) => {
           disabled={testing}
           className="mt-2 w-full px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-bold transition-colors"
         >
-          {testing ? '...' : '📞 تجربة التنبيه الآن'}
+          {testing ? '...' : t('mobile.callDelivery.testNow')}
         </button>
       ) : null}
     </div>

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '../context/AppContext';
 import api from '../services/api';
 import { canEditDelivery } from '../utils/permissionHelper';
+import { safeGetJSON, safeSetJSON } from '../utils/safeStorage';
 
 export interface DeliveryZone {
   _id?: string;
@@ -24,7 +25,7 @@ const ZoneManager: React.FC = () => {
 
   const saveZonesLocal = (z: DeliveryZone[]) => {
     try {
-      localStorage.setItem('deliveryZones', JSON.stringify(z));
+      safeSetJSON('deliveryZones', z);
     } catch {}
   };
 
@@ -39,7 +40,7 @@ const ZoneManager: React.FC = () => {
         }
       } catch {}
       try {
-        const local = JSON.parse(localStorage.getItem('deliveryZones') || '[]');
+        const local = safeGetJSON<any[] | null>('deliveryZones', null);
         if (alive && Array.isArray(local)) setZones(local.filter((z: any) => z && z.name));
       } catch {}
     })();

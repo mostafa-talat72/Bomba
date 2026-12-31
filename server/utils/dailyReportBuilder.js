@@ -455,10 +455,21 @@ export function isSameCalendarMonth(a, b) {
 // Group-aware MONTHLY sender (same per-recipient mini-report semantics).
 // month = { start, end } covering last month. Skips payroll entirely — the
 // monthly email is an HTML summary (no payroll attachments by design).
+// الآن يمر عبر EmailOutbox: يُحفظ التقرير أولًا ثم يُرسل/يُعاد تلقائيًا.
 export async function sendGroupedMonthlyReports({ organization, groups, month, startTimeStr, userLocale, currency, ownerLanguage, findReportEligibleOrders }) {
-    const { sendMonthlyReport } = await import("./email.js");
+    const {
+        enqueueReport,
+        buildRunKey,
+        buildReportKey,
+        monthAnchor,
+    } = await import("../services/reportDelivery.js");
     const raw = await fetchDailyRaw(organization._id, month.start, month.end, findReportEligibleOrders);
     const daysInPeriod = Math.max(1, Math.ceil((month.end - month.start) / (1000 * 60 * 60 * 24)));
+    const runKey = buildRunKey({
+        kind: "monthly",
+        organizationId: organization._id,
+        periodAnchor: monthAnchor(month.start),
+    });
 
     let sent = 0;
     for (const group of groups) {
@@ -478,8 +489,17 @@ export async function sendGroupedMonthlyReports({ organization, groups, month, s
                 avgDailyRevenue: (data.totalRevenue || 0) / daysInPeriod,
                 daysInPeriod,
             };
-            const results = await sendMonthlyReport(monthlyData, group.recipients, ownerLanguage, currency);
-            if (Array.isArray(results)) sent += results.filter((r) => r?.success).length;
+            const delivery = await enqueueReport({
+                organizationId: organization._id,
+                kind: "monthly",
+                runKey,
+                reportKey: buildReportKey({ runKey, scope: scopeKey(group.scope) }),
+                recipients: group.recipients,
+                payload: { reportData: monthlyData, language: ownerLanguage, currency },
+                periodStart: month.start,
+                periodEnd: month.end,
+            });
+            sent += delivery.sent || 0;
         } catch (groupError) {
             console.error(`❌ Failed scoped monthly group:`, groupError);
         }

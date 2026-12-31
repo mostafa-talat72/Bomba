@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { isDesktopApp } from '../utils/apiBase';
 import { api } from '../services/api';
@@ -7,6 +8,7 @@ import { api } from '../services/api';
 // Main يعترض الإغلاق ويسأل المستخدم؛ عند اختيار النسخ يطلب من هنا التنفيذ
 // (التوكن هنا) عبر POST /api/backup/create ثم الرد عبر IPC ليكمل Main الخروج.
 export default function DesktopExitBackup() {
+  const { t } = useTranslation();
   useEffect(() => {
     if (!isDesktopApp) return;
     const bd: any = (window as any)?.bombaDesktop;
@@ -15,7 +17,7 @@ export default function DesktopExitBackup() {
     try {
       bd.onExitBackupRequest(async () => {
         if (!alive) return;
-        const t = toast.info('💾 جارٍ إنشاء نسخة احتياطية قبل الإغلاق...', { autoClose: false });
+        const toastId = toast.info(t('exitBackup.creating'), { autoClose: false });
         const done = (ok: boolean, message?: string) => {
           try {
             bd.exitBackupDone({ ok, message });
@@ -26,8 +28,8 @@ export default function DesktopExitBackup() {
           if (r?.success) {
             const fn = String(r?.data?.fileName || r?.fileName || '');
             try {
-              toast.update(t, {
-                render: `✅ تم حفظ النسخة الاحتياطية${fn ? ` (${fn})` : ''}`,
+              toast.update(toastId, {
+                render: t('exitBackup.saved', { file: fn ? ` (${fn})` : '' }),
                 type: 'success',
                 autoClose: 4000,
               });
@@ -35,15 +37,15 @@ export default function DesktopExitBackup() {
             done(true);
           } else {
             try {
-              toast.dismiss(t);
+              toast.dismiss(toastId);
             } catch {}
-            done(false, String(r?.message || 'فشل غير معروف'));
+            done(false, String(r?.message || t('exitBackup.unknownFailure')));
           }
         } catch (e: any) {
           try {
-            toast.dismiss(t);
+            toast.dismiss(toastId);
           } catch {}
-          done(false, String((e && e.message) || 'تعذر الاتصال بالسيرفر'));
+          done(false, String((e && e.message) || t('exitBackup.noServer')));
         }
       });
     } catch {}

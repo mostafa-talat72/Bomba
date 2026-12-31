@@ -35,14 +35,20 @@ export function initCallDeliveryWatcher(
   if (!userId || !isCallDeliveryEnabled(userId)) return () => {};
   let off: (() => void) | null = null;
   let cancelled = false;
+  // الاشتراك أولًا ودائمًا — بدء الاستماع قد يفشل عند الإقلاع (مرفوض) وينجح لاحقًا
+  // بعد المنح (التفعيل التلقائي)؛ الربط المبكر يغني عن إعادة تشغيل التطبيق.
+  try {
+    off = onIncomingCall((number) => {
+      try {
+        if (!cancelled) onCall({ number, at: Date.now() });
+      } catch {}
+    });
+  } catch {}
   (async () => {
     try {
       const ok = await startCallListening();
       if (cancelled) { await stopCallListening().catch(() => {}); return; }
-      if (!ok) return;
-      off = onIncomingCall((number) => {
-        try { onCall({ number, at: Date.now() }); } catch {}
-      });
+      if (!ok) return; // يبقى الاشتراك حيًا — التفعيل التلقائي يبدأ الأصلي لاحقًا
     } catch {}
   })();
   return () => {

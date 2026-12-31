@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { isDesktopApp } from '../utils/apiBase';
 import { useTabs } from '../context/TabsContext';
@@ -8,6 +9,7 @@ import { safeSet } from '../utils/safeStorage';
 // مستقبل مكالمات الهاتف على برنامج الديسكتوب (الرئيسي فقط):
 // عند وصول مكالمة موجهة للرئيسي → تاب دليفري جديد + نموذج معبأ ببيانات المتصل.
 export default function DesktopDeliveryCallListener() {
+  const { t } = useTranslation();
   const { openTab } = useTabs();
 
   useEffect(() => {
@@ -36,7 +38,7 @@ export default function DesktopDeliveryCallListener() {
             window.dispatchEvent(new Event('mte:hide-ringing-card'));
           } catch {}
           try {
-            toast.info(`📞 مكالمة واردة من ${number} — تاب دليفري جديد`);
+            toast.info(t('toast.callDelivery.incomingCall', { number }));
           } catch {}
         } catch {}
       };

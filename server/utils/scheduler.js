@@ -2,9 +2,7 @@ import cron from "node-cron";
 import Logger from "../middleware/logger.js";
 import { createDatabaseBackup, checkBackupHealth, runAutoRestoreIfEmpty } from "./backup.js";
 import {
-    sendDailyReport,
     sendLowStockAlert,
-    sendMonthlyReport,
 } from "./email.js";
 import InventoryItem from "../models/InventoryItem.js";
 import User from "../models/User.js";
@@ -594,24 +592,44 @@ const generateMonthlyReportForOrganization = async (organization) => {
             currency: reportData.currency
         });
 
-        // Send report via email (reuse sendMonthlyReport function)
-        await sendMonthlyReport(reportData, reportEmails, ownerLanguage, organizationCurrency);
-        
-        // Update lastMonthlyReportSentAt timestamp
-        if (!organization.reportSettings) {
-            organization.reportSettings = {};
-        }
-        organization.reportSettings.lastMonthlyReportSentAt = new Date();
-        await organization.save();
-        
+        // Queue the report first (durable), then attempt delivery. If the
+        // internet is down it stays pending and the retry worker resumes
+        // automatically — lastMonthlyReportSentAt is written only on success.
+        const {
+            enqueueReport,
+            buildRunKey,
+            buildReportKey,
+        } = await import('../services/reportDelivery.js');
+        const runKey = buildRunKey({
+            kind: 'monthly',
+            organizationId: organization._id,
+            periodAnchor: `${sy}-${String(sm).padStart(2, '0')}`,
+        });
+        const delivery = await enqueueReport({
+            organizationId: organization._id,
+            kind: 'monthly',
+            runKey,
+            reportKey: buildReportKey({ runKey, scope: 'ALL' }),
+            recipients: reportEmails,
+            payload: {
+                reportData,
+                language: ownerLanguage,
+                currency: organizationCurrency,
+            },
+            periodStart: startOfReport,
+            periodEnd: endOfReport,
+        });
+
         Logger.info(
-            `Monthly report sent for organization: ${organization.name}`,
+            `Monthly report queued for organization: ${organization.name}`,
             {
                 organizationId: organization._id,
                 emailCount: reportEmails.length,
                 emails: reportEmails,
                 month: reportData.month,
-                sentAt: organization.reportSettings.lastMonthlyReportSentAt
+                deliveryStatus: delivery?.status || delivery?.reason || 'pending',
+                sent: delivery?.sent || 0,
+                failed: delivery?.failed || 0,
             }
         );
     } catch (error) {
@@ -774,7 +792,11 @@ export const scheduleSubscriptionExpiryNotifications = () => {
                 await sendSubscriptionNotification(
                     sub.organization,
                     orgOwner._id,
-                    "تنبيه: اشتراك منشأتك سينتهي خلال 3 أيام. يرجى التجديد لتجنب توقف الخدمة."
+                    "تنبيه: اشتراك منشأتك سينتهي خلال 3 أيام. يرجى التجديد لتجنب توقف الخدمة.",
+                    {
+                        en: "Alert: your organization's subscription will expire in 3 days. Please renew to avoid service interruption.",
+                        fr: "Alerte : l'abonnement de votre organisation expirera dans 3 jours. Veuillez le renouveler pour éviter toute interruption de service.",
+                    }
                 );
             }
         }
@@ -1226,6 +1248,16 @@ export const initializeScheduler = () => {
     // Initialize organization-specific monthly report schedules
     initializeOrganizationMonthlyReportSchedules();
     Logger.info("✅ Organization monthly report schedules initialized");
+
+    // Reliable email delivery worker: every pending report is retried
+    // automatically (checks connectivity first) until it succeeds or expires.
+    try {
+        import("../services/reportDelivery.js")
+            .then((module) => module.startReportDeliveryWorker())
+            .catch((error) =>
+                Logger.warn("Report delivery worker failed to start:", error.message)
+            );
+    } catch {}
 
     // For testing: also run daily report every hour (only in development)
     // if (process.env.NODE_ENV === "development") {

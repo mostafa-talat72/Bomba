@@ -536,6 +536,16 @@ class LanSyncService {
         const collectionName = op.collection;
         const type = op.type;
 
+        // Never accept local-only collections (e.g. emailoutboxes) from a peer
+        if (
+            !collectionName ||
+            syncConfig.excludedCollections.includes(collectionName) ||
+            syncConfig.bidirectionalSync?.excludedCollections?.includes(collectionName)
+        ) {
+            Logger.warn(`[LanSync] Ignored remote op for excluded collection: ${collectionName}`);
+            return;
+        }
+
         // Get mongoose model if exists, otherwise use direct db collection
         let Model = null;
         try {
@@ -554,8 +564,25 @@ class LanSyncService {
             const data = op.data;
             if (!data || !data._id) throw new Error("Insert op missing data._id");
             // Conflict resolution: if exists, compare updatedAt
-            const existing = await collection.findOne({ _id: new mongoose.Types.ObjectId(data._id) }).catch(() => null) 
+            const existing = await collection.findOne({ _id: new mongoose.Types.ObjectId(data._id) }).catch(() => null)
                 || await collection.findOne({ _id: data._id }).catch(() => null);
+            // Direct collection upsert bypassing middleware
+            const toInsert = { ...data };
+            // Restore BSON types (socket.io is JSON: Dates/nested ObjectIds arrive as strings)
+            rehydrateDocument(collectionName, toInsert);
+            // Ensure _id is ObjectId if it looks like one
+            try { if (typeof toInsert._id === 'string' && /^[a-f0-9]{24}$/i.test(toInsert._id)) toInsert._id = new mongoose.Types.ObjectId(toInsert._id); } catch {}
+            // الفواتير الموجودة: دمج سجلات المال حتى لو النسخة أقدم — لا تُفقد دفعة.
+            if (collectionName === "bills" && existing) {
+                try {
+                    const { applyMergedBill } = await import("../../utils/billPaymentMerge.js");
+                    await applyMergedBill(collection, existing, toInsert);
+                    Logger.info(`[LanSync] Merged bill insert ${collectionName}:${data._id}`);
+                    return;
+                } catch (mergeErr) {
+                    Logger.warn(`[LanSync] bill merge failed (falling back): ${mergeErr.message}`);
+                }
+            }
             if (existing) {
                 // last-write-wins
                 const existingTime = new Date(existing.updatedAt || existing.createdAt || 0).getTime();
@@ -565,12 +592,6 @@ class LanSyncService {
                     return;
                 }
             }
-            // Direct collection upsert bypassing middleware
-            const toInsert = { ...data };
-            // Restore BSON types (socket.io is JSON: Dates/nested ObjectIds arrive as strings)
-            rehydrateDocument(collectionName, toInsert);
-            // Ensure _id is ObjectId if it looks like one
-            try { if (typeof toInsert._id === 'string' && /^[a-f0-9]{24}$/i.test(toInsert._id)) toInsert._id = new mongoose.Types.ObjectId(toInsert._id); } catch {}
             // حارس المسح: مستند ناقص لا يُزرع كنسخة ممسوحة
             if (!isViableReplacementDoc(collectionName, toInsert)) {
                 Logger.error(`🛑 LanSync REFUSED insert for ${collectionName}:${toInsert._id} — missing required fields [${(missingRequiredFields(collectionName, toInsert) || []).join(", ")}]`);
@@ -587,6 +608,22 @@ class LanSyncService {
             let objectId = id;
             try { if (typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id)) objectId = new mongoose.Types.ObjectId(id); } catch {}
             const existing = await collection.findOne({ _id: objectId }).catch(() => null);
+            // Restore BSON types in payload (socket.io JSON degrades Dates/nested ObjectIds)
+            rehydrateDocument(collectionName, data);
+            // الفواتير: دمج المصفوفات المالية الموجودة في الـ payload (قد يكون جزئيًا)
+            // حتى لو كان أقدم — الحقول غير المالية تُطبق فقط عندما يكون أحدث.
+            if (collectionName === "bills" && existing) {
+                try {
+                    const payload = { ...data };
+                    if (!payload.updatedAt && op.timestamp) payload.updatedAt = op.timestamp;
+                    const { applyMergedBill } = await import("../../utils/billPaymentMerge.js");
+                    await applyMergedBill(collection, existing, payload, { upsert: false });
+                    Logger.info(`[LanSync] Merged bill update ${collectionName}:${id}`);
+                    return;
+                } catch (mergeErr) {
+                    Logger.warn(`[LanSync] bill merge failed (falling back): ${mergeErr.message}`);
+                }
+            }
             if (existing) {
                 const existingTime = new Date(existing.updatedAt || 0).getTime();
                 const incomingTime = new Date(data.updatedAt || op.timestamp || 0).getTime();
@@ -596,8 +633,6 @@ class LanSyncService {
                 }
             }
             const filterObj = { _id: objectId };
-            // Restore BSON types in payload (socket.io JSON degrades Dates/nested ObjectIds)
-            rehydrateDocument(collectionName, data);
             // Preserve the origin timestamp so last-write-wins stays correct
             // across devices: stamping receipt time would let clock skew make
             // this copy wrongly "newer" than a genuine newer edit elsewhere.
@@ -642,7 +677,12 @@ class LanSyncService {
         if (!db) throw new Error("DB not connected");
 
         const collections = await db.listCollections().toArray();
-        const collNames = collections.map(c => c.name).filter(n => !n.startsWith("system.") && !n.startsWith("_sync") && n !== "tombstones");
+        const collNames = collections
+            .map(c => c.name)
+            .filter(n => !n.startsWith("system.") && !n.startsWith("_sync") && n !== "tombstones")
+            // Local-only queues (e.g. emailoutboxes) must never leave this device
+            .filter(n => !syncConfig.excludedCollections.includes(n))
+            .filter(n => !syncConfig.bidirectionalSync?.excludedCollections?.includes(n));
 
         Logger.info(`[LanSync] Initial sync: ${collNames.length} collections`);
 
@@ -684,6 +724,14 @@ class LanSyncService {
         const { collection, docs } = payload;
         if (!collection || !Array.isArray(docs) || docs.length === 0) return;
 
+        if (
+            syncConfig.excludedCollections.includes(collection) ||
+            syncConfig.bidirectionalSync?.excludedCollections?.includes(collection)
+        ) {
+            Logger.warn(`[LanSync] Ignored initial-sync payload for excluded collection: ${collection}`);
+            return;
+        }
+
         Logger.info(`[LanSync] Received initial sync data ${collection}: ${docs.length} docs`);
 
         const db = mongoose.connection.db;
@@ -706,6 +754,17 @@ class LanSyncService {
 
                 // Check if exists and compare timestamps
                 const existing = await coll.findOne({ _id: doc._id }).catch(() => null);
+                // الفواتير الموجودة: دمج سجلات المال بدل التجاهل/الاستبدال.
+                if (collection === "bills" && existing) {
+                    try {
+                        const { applyMergedBill } = await import("../../utils/billPaymentMerge.js");
+                        await applyMergedBill(coll, existing, doc);
+                        this.stats.applied++;
+                        continue;
+                    } catch (mergeErr) {
+                        Logger.warn(`[LanSync] initial bill merge failed (falling back): ${mergeErr.message}`);
+                    }
+                }
                 if (existing) {
                     const existingTime = new Date(existing.updatedAt || 0).getTime();
                     const incomingTime = new Date(doc.updatedAt || 0).getTime();

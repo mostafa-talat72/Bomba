@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, ReactNode } from
 import { useTranslation } from 'react-i18next';
 import { languages } from '../i18n/config';
 import api from '../services/api';
+import { safeGet, safeSet } from '../utils/safeStorage';
 
 interface LanguageContextType {
   currentLanguage: string;
@@ -32,7 +33,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
         document.documentElement.lang = lng;
         
         // Check if user is authenticated
-        const token = localStorage.getItem('token');
+        const token = safeGet('token');
         // For auth pages or not logged in, keep body as ltr
         const isAuthPage = window.location.pathname.match(/^\/(login|register|verify-email|reset-password|email-actions)/);
         
@@ -46,7 +47,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
         }
         
         // Store in localStorage
-        localStorage.setItem('language', lng);
+        safeSet('language', lng);
       }
     };
 
@@ -82,7 +83,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
         document.documentElement.dir = language.dir;
         
         // Check if user is authenticated
-        const token = localStorage.getItem('token');
+        const token = safeGet('token');
         // For auth pages or not logged in, keep body as ltr
         const isAuthPage = window.location.pathname.match(/^\/(login|register|verify-email|reset-password|email-actions)/);
         
@@ -96,7 +97,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
         }
         
         // Store in localStorage
-        localStorage.setItem('language', lang);
+        safeSet('language', lang);
         
         // Change i18n language (this triggers re-render)
         await i18n.changeLanguage(lang);

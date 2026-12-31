@@ -3,6 +3,7 @@ import api from '../services/api';
 import { formatDateInTimezone } from '../utils/timezoneHelper';
 import { getCurrencySymbol as getCurrencySymbolUtil, replaceAMPM } from '../utils/formatters';
 import { getLocaleFromLanguage } from '../utils/localeMapper';
+import { safeGet, safeSet } from '../utils/safeStorage';
 
 interface OrganizationContextType {
   currency: string;
@@ -31,15 +32,15 @@ export const OrganizationProvider: React.FC<{ children: ReactNode }> = ({ childr
   const loadOrganizationSettings = async () => {
     try {
       // Try to load from localStorage first (faster)
-      const savedCurrency = localStorage.getItem('organizationCurrency');
-      const savedTimezone = localStorage.getItem('organizationTimezone');
+      const savedCurrency = safeGet('organizationCurrency');
+      const savedTimezone = safeGet('organizationTimezone');
       
       
       if (savedCurrency) setCurrencyState(savedCurrency);
       if (savedTimezone) setTimezoneState(savedTimezone);
 
       // Then load from database to ensure sync
-      const token = localStorage.getItem('token');
+      const token = safeGet('token');
       if (token) {
         const response = await api.getOrganization();
         if (response.success && response.data) {
@@ -48,12 +49,12 @@ export const OrganizationProvider: React.FC<{ children: ReactNode }> = ({ childr
           
           if (dbCurrency) {
             setCurrencyState(dbCurrency);
-            localStorage.setItem('organizationCurrency', dbCurrency);
+            safeSet('organizationCurrency', dbCurrency);
           }
           
           if (dbTimezone) {
             setTimezoneState(dbTimezone);
-            localStorage.setItem('organizationTimezone', dbTimezone);
+            safeSet('organizationTimezone', dbTimezone);
           }
         }
       }
@@ -68,24 +69,24 @@ export const OrganizationProvider: React.FC<{ children: ReactNode }> = ({ childr
 
   const setCurrency = (newCurrency: string) => {
     setCurrencyState(newCurrency);
-    localStorage.setItem('organizationCurrency', newCurrency);
+    safeSet('organizationCurrency', newCurrency);
   };
 
   const setTimezone = (newTimezone: string) => {
     setTimezoneState(newTimezone);
-    localStorage.setItem('organizationTimezone', newTimezone);
+    safeSet('organizationTimezone', newTimezone);
   };
 
   const getCurrencySymbol = (language?: string): string => {
     // Get current language from localStorage if not provided
-    const currentLang = language || localStorage.getItem('i18nextLng') || 'ar';
+    const currentLang = language || safeGet('i18nextLng') || 'ar';
     
     // Use the imported function from formatters.ts
     return getCurrencySymbolUtil(currency, currentLang);
   };
 
   const formatCurrency = (amount: number): string => {
-    const currentLang = localStorage.getItem('i18nextLng') || 'ar';
+    const currentLang = safeGet('i18nextLng') || 'ar';
     const symbol = getCurrencySymbol(currentLang);
     const formatted = new Intl.NumberFormat('ar-EG', {
       minimumFractionDigits: 2,
@@ -97,7 +98,7 @@ export const OrganizationProvider: React.FC<{ children: ReactNode }> = ({ childr
   };
 
   const formatDate = (date: Date | string, options?: Intl.DateTimeFormatOptions): string => {
-    const currentLang = localStorage.getItem('i18nextLng') || 'en';
+    const currentLang = safeGet('i18nextLng') || 'en';
     const locale = getLocaleFromLanguage(currentLang);
     
     const defaultOptions: Intl.DateTimeFormatOptions = {
@@ -111,7 +112,7 @@ export const OrganizationProvider: React.FC<{ children: ReactNode }> = ({ childr
   };
 
   const formatDateTime = (date: Date | string): string => {
-    const currentLang = localStorage.getItem('i18nextLng') || 'en';
+    const currentLang = safeGet('i18nextLng') || 'en';
     const locale = getLocaleFromLanguage(currentLang);
     
     
@@ -129,7 +130,7 @@ export const OrganizationProvider: React.FC<{ children: ReactNode }> = ({ childr
   };
 
   const formatTime = (date: Date | string): string => {
-    const currentLang = localStorage.getItem('i18nextLng') || 'en';
+    const currentLang = safeGet('i18nextLng') || 'en';
     const locale = getLocaleFromLanguage(currentLang);
     
     const formatted = formatDateInTimezone(date, timezone, locale, {

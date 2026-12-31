@@ -27,6 +27,7 @@ import {
     updateMenuCategory,
     deleteMenuCategory,
 } from "../controllers/menuCategoryController.js";
+import { getMenuFilterOptions } from "../controllers/menuFilterOptionsController.js";
 import { authenticateToken, authorize } from "../middleware/auth.js";
 import { protect } from "../middleware/auth.js";
 import { validateRequest } from "../middleware/validation.js";
@@ -101,6 +102,7 @@ const menuItemValidation = [
 
 // Public routes (for customers) - NO AUTHENTICATION REQUIRED
 router.get("/public/full", getPublicMenu);
+router.get("/filter-options", protect, getMenuFilterOptions);
 router.get("/items", protect, getAllMenuItems);
 router.get("/items/popular", getPopularMenuItems);
 router.get("/categories", getMenuCategories);

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import api from '../services/api';
+import { safeGet, safeGetJSON, safeSetJSON } from '../utils/safeStorage';
 
 interface ThemeContextType {
   isDarkMode: boolean;
@@ -23,18 +24,20 @@ interface ThemeProviderProps {
 
 export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
   const [isDarkMode, setIsDarkMode] = useState(() => {
-    // التحقق من التخزين المحلي
-    const saved = localStorage.getItem('darkMode');
-    if (saved !== null) {
-      return JSON.parse(saved);
-    }
+    // التحقق من التخزين المحلي — قيمة تالفة لا يجب أن تُسقط التطبيق
+    const saved = safeGetJSON<unknown>('darkMode', null);
+    if (typeof saved === 'boolean') return saved;
     // التحقق من تفضيل النظام
-    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    try {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    } catch {
+      return false;
+    }
   });
 
   useEffect(() => {
     // حفظ التفضيل في التخزين المحلي
-    localStorage.setItem('darkMode', JSON.stringify(isDarkMode));
+    safeSetJSON('darkMode', isDarkMode);
 
     // تطبيق الكلاسات على document
     if (isDarkMode) {
@@ -51,7 +54,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
     // Save to database if requested (default: true)
     if (saveToDatabase) {
       try {
-        const token = localStorage.getItem('token');
+        const token = safeGet('token');
         if (token) {
           const theme = newMode ? 'dark' : 'light';
           await api.updateGeneralSettings({ theme });
@@ -80,7 +83,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
     // Save to database if requested (default: true)
     if (saveToDatabase) {
       try {
-        const token = localStorage.getItem('token');
+        const token = safeGet('token');
         if (token) {
           await api.updateGeneralSettings({ theme });
         }

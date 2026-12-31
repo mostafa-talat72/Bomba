@@ -56,9 +56,7 @@ async function getFinancialReport(filter: any = {}): Promise<ApiResponse<any>> {
 }
 
 
-async function exportReportToExcel(reportType: string, filter: any = {}): Promise<Blob> {
-  const searchParams = new URLSearchParams();
-  searchParams.append('reportType', reportType);
+function appendFilter(searchParams: URLSearchParams, filter: any = {}) {
   if (filter && typeof filter === 'object') {
     Object.entries(filter).forEach(([key, value]) => {
       if (value) {
@@ -72,53 +70,61 @@ async function exportReportToExcel(reportType: string, filter: any = {}): Promis
   if (!searchParams.has('period') && !searchParams.has('type')) {
     searchParams.append('period', 'today');
   }
+}
 
-  const response = await fetch(`${apiClient.baseURL}/reports/export/excel?${searchParams.toString()}`, {
+async function downloadExport(path: string, fallbackMessage: string): Promise<Blob> {
+  const response = await fetch(`${apiClient.baseURL}${path}`, {
     method: 'GET',
     headers: {
-      'Authorization': `Bearer ${apiClient.getToken()}`,
-      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiClient.getToken()}`,
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
     },
+    cache: 'no-store',
   });
 
   if (!response.ok) {
-    throw new Error('Failed to export report');
+    let message = '';
+    try {
+      const data = await response.json();
+      message = data?.message || data?.error || '';
+    } catch {
+      // الرد ليس JSON — نستخدم الرسالة العامة أدناه.
+    }
+    throw new Error(message || `${fallbackMessage} (${response.status})`);
   }
 
   return response.blob();
+}
+
+async function exportReportToExcel(reportType: string, filter: any = {}): Promise<Blob> {
+  const searchParams = new URLSearchParams();
+  searchParams.append('reportType', reportType);
+  appendFilter(searchParams, filter);
+  return downloadExport(`/reports/export/excel?${searchParams.toString()}`, 'فشل تصدير التقرير');
 }
 
 
 async function exportReportToPDF(reportType: string, filter: any = {}): Promise<Blob> {
   const searchParams = new URLSearchParams();
   searchParams.append('reportType', reportType);
-  if (filter && typeof filter === 'object') {
-    Object.entries(filter).forEach(([key, value]) => {
-      if (value) {
-        searchParams.append(key, String(value));
-      }
-    });
-  } else if (typeof filter === 'string') {
-    searchParams.append('period', filter);
-  }
+  appendFilter(searchParams, filter);
+  return downloadExport(`/reports/export/pdf?${searchParams.toString()}`, 'فشل تصدير التقرير');
+}
 
-  if (!searchParams.has('period') && !searchParams.has('type')) {
-    searchParams.append('period', 'today');
-  }
 
-  const response = await fetch(`${apiClient.baseURL}/reports/export/pdf?${searchParams.toString()}`, {
-    method: 'GET',
-    headers: {
-      'Authorization': `Bearer ${apiClient.getToken()}`,
-      'Content-Type': 'application/json',
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error('Failed to export report');
-  }
-
-  return response.blob();
+// تنزيل تقرير الاستهلاك كملف PDF أو Excel لنفس الفترة المعروضة.
+async function exportConsumptionReport(
+  format: 'pdf' | 'xlsx',
+  filter: { startDate: string; endDate: string }
+): Promise<Blob> {
+  const searchParams = new URLSearchParams();
+  if (filter.startDate) searchParams.append('startDate', filter.startDate);
+  if (filter.endDate) searchParams.append('endDate', filter.endDate);
+  const kind = format === 'pdf' ? 'pdf' : 'excel';
+  return downloadExport(
+    `/reports/export/consumption/${kind}?${searchParams.toString()}`,
+    'فشل تصدير تقرير الاستهلاك'
+  );
 }
 
 
@@ -193,6 +199,7 @@ export const reportsApi = {
   getFinancialReport,
   exportReportToExcel,
   exportReportToPDF,
+  exportConsumptionReport,
   getSessionsReport,
   getRecentActivity,
   getSoldItems,

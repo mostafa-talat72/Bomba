@@ -106,6 +106,18 @@ async function sendReportNow(): Promise<ApiResponse<any>> {
 }
 
 
+async function getReportDeliveryStatus(): Promise<ApiResponse<any>> {
+  return apiClient.request('/organization/report-delivery');
+}
+
+
+async function retryReportDelivery(id: string): Promise<ApiResponse<any>> {
+  return apiClient.request(`/organization/report-delivery/${encodeURIComponent(id)}/retry`, {
+    method: 'POST',
+  });
+}
+
+
 async function canManagePayroll(): Promise<ApiResponse<any>> {
   return apiClient.request('/organization/can-manage-payroll');
 }
@@ -133,6 +145,8 @@ export const organizationApi = {
   updateReportSettings,
   canManageReports,
   sendReportNow,
+  getReportDeliveryStatus,
+  retryReportDelivery,
   canManagePayroll,
   updatePayrollPermissions,
 };

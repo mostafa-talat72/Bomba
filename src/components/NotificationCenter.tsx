@@ -10,6 +10,7 @@ import { getLocaleFromLanguage } from '../utils/localeMapper';
 import { useTranslation } from 'react-i18next';
 import { useOrganization } from '../context/OrganizationContext';
 import { isNotificationVisible } from '../utils/notificationPrefs';
+import { safeGetJSON, safeSetJSON } from '../utils/safeStorage';
 
 interface Notification {
   _id: string;
@@ -93,8 +94,8 @@ const NotificationCenter: React.FC = () => {
   const prevUnreadRef = useRef(0);
   const [soundEnabled, setSoundEnabled] = useState(() => {
     try {
-      const settings = JSON.parse(localStorage.getItem('notificationSettings') || '{"soundEnabled": true}');
-      return settings.soundEnabled;
+      const settings = safeGetJSON<any>('notificationSettings', { soundEnabled: true });
+      return settings?.soundEnabled !== false;
     } catch {
       return true;
     }
@@ -103,34 +104,34 @@ const NotificationCenter: React.FC = () => {
   // كتم تنبيهات النشاط اللحظية حسب الفئة (لهذا الجهاز فقط) — نسخة للعرض الفوري.
   const [mutedKinds, setMutedKinds] = useState<Record<string, boolean>>(() => {
     try {
-      return JSON.parse(localStorage.getItem('notificationSettings') || '{}')?.mutedActivityKinds || {};
+      return safeGetJSON<any>('notificationSettings', {})?.mutedActivityKinds || {};
     } catch {
       return {};
     }
   });
   const [kitchenAlarmMode, setKitchenAlarmMode] = useState<boolean>(() => {
     try {
-      return JSON.parse(localStorage.getItem('notificationSettings') || '{}')?.kitchenAlarmMode === true;
+      return safeGetJSON<any>('notificationSettings', {})?.kitchenAlarmMode === true;
     } catch {
       return false;
     }
   });
   const toggleKitchenAlarmMode = (): void => {
     try {
-      const settings = JSON.parse(localStorage.getItem('notificationSettings') || '{}');
+      const settings = safeGetJSON<any>('notificationSettings', {});
       const next = !(settings?.kitchenAlarmMode === true);
-      localStorage.setItem('notificationSettings', JSON.stringify({ ...settings, kitchenAlarmMode: next }));
+      safeSetJSON('notificationSettings', { ...settings, kitchenAlarmMode: next });
       setKitchenAlarmMode(next);
     } catch {}
   };
   const isActivityKindMuted = (kind: string): boolean => mutedKinds?.[kind] === true;
   const toggleActivityKindMuted = (kind: string): void => {
     try {
-      const settings = JSON.parse(localStorage.getItem('notificationSettings') || '{}');
+      const settings = safeGetJSON<any>('notificationSettings', {});
       const next = { ...(settings?.mutedActivityKinds || {}) };
       if (next[kind]) delete next[kind];
       else next[kind] = true;
-      localStorage.setItem('notificationSettings', JSON.stringify({ ...settings, mutedActivityKinds: next }));
+      safeSetJSON('notificationSettings', { ...settings, mutedActivityKinds: next });
       setMutedKinds(next);
     } catch {}
   };
@@ -281,7 +282,7 @@ const NotificationCenter: React.FC = () => {
   const handleViewOrder = async (n: any) => {
     const md = (n?.metadata || {}) as any;
     const orderId = md.orderId ? String(md.orderId) : '';
-    const orderNumLabel = md.orderNumber ? `#${md.orderNumber}` : 'الطلب';
+    const orderNumLabel = md.orderNumber ? `#${md.orderNumber}` : t('notificationCenter.orderLabel');
     if (!orderId) return;
     try { await markNotificationAsRead(n.id || n._id); } catch {}
     setIsOpen(false);
@@ -308,7 +309,7 @@ const NotificationCenter: React.FC = () => {
       } catch {}
     }
     const billStatus = (bill as any)?.status;
-    const billNumLabel = (bill as any)?.billNumber ? `#${(bill as any).billNumber}` : (md.billNumber ? `#${md.billNumber}` : 'الفاتورة');
+    const billNumLabel = (bill as any)?.billNumber ? `#${(bill as any).billNumber}` : (md.billNumber ? `#${md.billNumber}` : t('notificationCenter.billLabel'));
     if (!bill) {
       showNotification(t('notificationCenter.messages.billNotFound', { order: orderNumLabel }), 'error');
       return;
@@ -402,6 +403,7 @@ const NotificationCenter: React.FC = () => {
       {/* Notification Bell */}
       <button
         onClick={handleTogglePanel}
+        title={t('notificationCenter.title')}
         className="notification-bell relative p-2 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors duration-200"
       >
         <Bell className="h-6 w-6" />
@@ -428,9 +430,9 @@ const NotificationCenter: React.FC = () => {
               {/* زر تحكم سريع في الصوت */}
               <button
                 onClick={() => {
-                  const currentSettings = JSON.parse(localStorage.getItem('notificationSettings') || '{"soundEnabled": true}');
+                  const currentSettings = safeGetJSON<any>('notificationSettings', { soundEnabled: true });
                   const newSettings = { ...currentSettings, soundEnabled: !currentSettings.soundEnabled };
-                  localStorage.setItem('notificationSettings', JSON.stringify(newSettings));
+                  safeSetJSON('notificationSettings', newSettings);
                   setSoundEnabled(newSettings.soundEnabled);
                 }}
                 className="p-1.5 sm:p-2 text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
@@ -577,7 +579,7 @@ const NotificationCenter: React.FC = () => {
                 <div
                   key={notification.id || notification._id || `notif-${idx}`}
                   className={`p-3 sm:p-4 border-b border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors duration-200 ${
-  isUnread(notification) ? 'bg-orange-50 dark:bg-orange-900/30 border-r-4 border-r-orange-500' : 'bg-white dark:bg-gray-800 border-r-4 border-r-green-500'
+  isUnread(notification) ? 'bg-orange-50 dark:bg-orange-900/30 border-s-4 border-s-orange-500' : 'bg-white dark:bg-gray-800 border-s-4 border-s-green-500'
 } ${getPriorityColor(notification.priority)}`}
                   onMouseEnter={() => handleNotificationHover(notification)}
                   onMouseLeave={handleNotificationLeave}
@@ -706,7 +708,7 @@ const NotificationCenter: React.FC = () => {
                               })
                               .filter(Boolean)
                               .filter((v: string, i: number, a: string[]) => a.indexOf(v) === i);
-                            const shown = names.slice(0, 3).join('، ');
+                            const shown = names.slice(0, 3).join(t('common.listSeparator'));
                             const extra = (notification as any).readBy.length - names.slice(0, 3).length;
                             return shown + (extra > 0 ? ` +${extra}` : '');
                           })()}

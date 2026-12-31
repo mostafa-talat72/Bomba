@@ -27,8 +27,33 @@ import {
     recalculateBillTotals,
 } from "../controllers/billingController.js";
 import { protect, authorize, adminOnly } from "../middleware/auth.js";
+import { withKeyLock } from "../utils/asyncLock.js";
+import { round2 } from "../utils/money.js";
+import { organizationFilter } from "../utils/organization.js";
 
 const router = express.Router();
+
+/**
+ * قفل لكل فاتورة على حدة أثناء عمليات الدفع/التعديل المالي.
+ * يمنع جهازين من تطبيق دفعتين متزامنتين على نفس الفاتورة: الطلب الثاني
+ * ينتظر دوره ثم يعيد التحقق من المتبقي على الخادم، أو يفشل بـ409 عند المهلة.
+ * القفل داخل العملية الواحدة فقط ولا يمس قاعدة البيانات.
+ */
+const withBillLock = (handler) => async (req, res, next) => {
+    const billId = req.params.id || req.params.billId;
+    try {
+        await withKeyLock(`bill:${String(billId)}`, () => handler(req, res, next));
+    } catch (error) {
+        if (error?.code === "LOCK_TIMEOUT") {
+            return res.status(409).json({
+                success: false,
+                code: "BILL_BUSY",
+                message: "الفاتورة قيد التحديث على جهاز آخر — أعد المحاولة بعد لحظة",
+            });
+        }
+        next(error);
+    }
+};
 
 // Public routes for customer access
 router.get("/qr/:billId", getBillByQR);
@@ -66,31 +91,31 @@ router.post(
     recalculateBillTotals
 );
 
-router.post("/:id/payment", authorize("billing", "tables", "bills", "all"), addPayment);
-router.put("/:id/payment", authorize("billing", "tables", "bills", "all"), addPayment);
-router.post("/:id/orders", authorize("billing", "tables", "bills", "all"), addOrderToBill);
-router.delete("/:id/orders/:orderId", authorize("billing", "tables", "bills", "all"), removeOrderFromBill);
-router.post("/:id/sessions", authorize("billing", "tables", "bills", "all"), addSessionToBill);
+router.post("/:id/payment", authorize("billing", "tables", "bills", "all"), withBillLock(addPayment));
+router.put("/:id/payment", authorize("billing", "tables", "bills", "all"), withBillLock(addPayment));
+router.post("/:id/orders", authorize("billing", "tables", "bills", "all"), withBillLock(addOrderToBill));
+router.delete("/:id/orders/:orderId", authorize("billing", "tables", "bills", "all"), withBillLock(removeOrderFromBill));
+router.post("/:id/sessions", authorize("billing", "tables", "bills", "all"), withBillLock(addSessionToBill));
 // إلغاء الفاتورة - للمدير فقط
-router.put("/:id/cancel", protect, adminOnly, cancelBill);
+router.put("/:id/cancel", protect, adminOnly, withBillLock(cancelBill));
 router.get("/:id/items", authorize("billing", "tables", "bills", "all"), getBillItems);
 router.post(
     "/:id/partial-payment",
     authorize("billing", "tables", "bills", "all"),
-    addPartialPayment
+    withBillLock(addPartialPayment)
 );
 // Backend aggregated partial payment (NEW)
 router.get("/:id/aggregated-items", authorize("billing", "tables", "bills", "all"), getBillAggregatedItems);
-router.post("/:id/partial-payment-aggregated", authorize("billing", "tables", "bills", "all"), addPartialPaymentAggregated);
-router.put("/:id/items-aggregated", authorize("billing", "tables", "bills", "all"), updateBillAggregatedItems);
+router.post("/:id/partial-payment-aggregated", authorize("billing", "tables", "bills", "all"), withBillLock(addPartialPaymentAggregated));
+router.put("/:id/items-aggregated", authorize("billing", "tables", "bills", "all"), withBillLock(updateBillAggregatedItems));
 // تنظيف دفعات الأصناف المحذوفة
-router.post("/:id/cleanup-payments", authorize("billing", "tables", "bills", "all"), cleanupBillPayments);
+router.post("/:id/cleanup-payments", authorize("billing", "tables", "bills", "all"), withBillLock(cleanupBillPayments));
 // دفع أصناف محددة من الفاتورة
-router.post("/:id/pay-items", authorize("billing", "tables", "bills", "all"), payForItems);
+router.post("/:id/pay-items", authorize("billing", "tables", "bills", "all"), withBillLock(payForItems));
 // دفع جزئي لجلسة محددة
-router.post("/:id/pay-session-partial", authorize("billing", "tables", "bills", "all"), paySessionPartial);
+router.post("/:id/pay-session-partial", authorize("billing", "tables", "bills", "all"), withBillLock(paySessionPartial));
 // تعديل دفعة جزئية لجلسة
-router.put("/:billId/session-payments/:sessionId/:paymentIndex", authorize("billing", "tables", "bills", "all"), async (req, res) => {
+router.put("/:billId/session-payments/:sessionId/:paymentIndex", authorize("billing", "tables", "bills", "all"), withBillLock(async (req, res) => {
   try {
     const { billId, sessionId, paymentIndex } = req.params;
     const { amount, method, reference, drawer } = req.body;
@@ -118,17 +143,17 @@ router.put("/:billId/session-payments/:sessionId/:paymentIndex", authorize("bill
       });
     }
     
-    // الحصول على الفاتورة
+    // الحصول على الفاتورة (ضمن مؤسسة المستخدم فقط)
     const Bill = (await import('../models/Bill.js')).default;
-    const bill = await Bill.findById(billId);
-    
+    const bill = await Bill.findOne({ _id: billId, ...organizationFilter(req.user) });
+
     if (!bill) {
       return res.status(404).json({
         success: false,
         message: 'الفاتورة غير موجودة'
       });
     }
-    
+
     // البحث عن دفعات الجلسة
     const sessionPayment = bill.sessionPayments?.find(
       sp => sp.sessionId.toString() === sessionId
@@ -141,51 +166,62 @@ router.put("/:billId/session-payments/:sessionId/:paymentIndex", authorize("bill
       });
     }
     
-    // حفظ المبلغ القديم
-    const oldAmount = sessionPayment.payments[paymentIndex].amount;
-    const amountDifference = amount - oldAmount;
-    
+    // حفظ المبلغ القديم (بالتقريب الموحّد)
+    const entry = sessionPayment.payments[paymentIndex];
+    const oldAmount = round2(Number(entry.amount) || 0);
+    const newAmount = round2(Number(amount));
+    const amountDifference = round2(newAmount - oldAmount);
+
     // التحقق من أن المبلغ الجديد لا يتجاوز الحد المسموح
-    const newRemaining = sessionPayment.remainingAmount - amountDifference;
-    if (newRemaining < 0) {
+    const newRemaining = round2((Number(sessionPayment.remainingAmount) || 0) - amountDifference);
+    if (newRemaining < -0.005) {
       return res.status(400).json({
         success: false,
         message: 'المبلغ يتجاوز الحد المسموح'
       });
     }
-    
+
     // تحديث الدفعة
-    sessionPayment.payments[paymentIndex].amount = amount;
-    sessionPayment.payments[paymentIndex].method = method;
+    entry.amount = newAmount;
+    entry.method = method;
     if (drawer) {
-      sessionPayment.payments[paymentIndex].drawer = drawer;
+      entry.drawer = drawer;
     }
     if (reference) {
-      sessionPayment.payments[paymentIndex].reference = reference;
+      entry.reference = reference;
     }
-    sessionPayment.payments[paymentIndex].editedAt = new Date();
-    sessionPayment.payments[paymentIndex].editedBy = req.user._id;
-    
-    // إعادة حساب المبالغ
-    sessionPayment.paidAmount = sessionPayment.payments.reduce((sum, p) => sum + p.amount, 0);
-    sessionPayment.remainingAmount = sessionPayment.sessionCost - sessionPayment.paidAmount;
-    
-    // إعادة حساب إجمالي الفاتورة
-    const totalSessionsPaid = bill.sessionPayments?.reduce((sum, sp) => sum + sp.paidAmount, 0) || 0;
-    const totalItemsPaid = bill.itemPayments?.reduce((sum, ip) => sum + ip.paidAmount, 0) || 0;
-    bill.paid = totalSessionsPaid + totalItemsPaid;
-    bill.remaining = bill.total - bill.paid;
-    
-    // تحديث حالة الفاتورة
-    if (bill.remaining <= 0) {
-      bill.status = 'paid';
-    } else if (bill.paid > 0) {
-      bill.status = 'partial';
-    } else {
-      bill.status = 'unpaid';
+    entry.editedAt = new Date();
+    entry.editedBy = req.user._id;
+
+    // إعادة حساب مبالغ الجلسة
+    sessionPayment.paidAmount = round2(sessionPayment.payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0));
+    sessionPayment.remainingAmount = round2(Math.max(0, (Number(sessionPayment.sessionCost) || 0) - sessionPayment.paidAmount));
+    sessionPayment.isPaid = sessionPayment.remainingAmount <= 0.01;
+
+    // مزامنة السجل الموحد (تقارير/وردية): نفس مفتاح الدفعة، نوع partial-session
+    if (entry.idempotencyKey && Array.isArray(bill.paymentHistory)) {
+      const uhIdx = bill.paymentHistory.findIndex(
+        (h) => h.idempotencyKey === entry.idempotencyKey && h.type === 'partial-session'
+      );
+      if (uhIdx >= 0) {
+        const uh = bill.paymentHistory[uhIdx];
+        uh.amount = round2((Number(uh.amount) || 0) + amountDifference);
+        uh.method = method;
+        if (drawer) uh.drawer = drawer;
+        if (Array.isArray(uh.details?.paidSessions)) {
+          const d = uh.details.paidSessions.find((s) => String(s.sessionId) === String(sessionId));
+          if (d) {
+            d.amount = round2((Number(d.amount) || 0) + amountDifference);
+            d.remainingAfter = sessionPayment.remainingAmount;
+          }
+        }
+        if (uh.amount <= 0.005) bill.paymentHistory.splice(uhIdx, 1);
+        bill.markModified('paymentHistory');
+      }
     }
-    
-    // حفظ التغييرات
+
+    // المدفوع/المتبقي/الحالة تُشتق في pre-save من كل مصادر الدفع
+    // (دفعات كاملة + أصناف + جلسات + تقريب − مرتجعات) وليس يدويًا هنا.
     await bill.save();
     
     res.json({
@@ -201,10 +237,10 @@ router.put("/:billId/session-payments/:sessionId/:paymentIndex", authorize("bill
       message: 'حدث خطأ أثناء تعديل الدفعة'
     });
   }
-});
+}));
 
 // تعديل دفعة جزئية للأصناف
-router.put("/:billId/item-payments/:itemPaymentId/:paymentIndex", authorize("billing", "tables", "bills", "all"), async (req, res) => {
+router.put("/:billId/item-payments/:itemPaymentId/:paymentIndex", authorize("billing", "tables", "bills", "all"), withBillLock(async (req, res) => {
   try {
     const { billId, itemPaymentId, paymentIndex } = req.params;
     const { quantity, method, reference, drawer } = req.body;
@@ -240,9 +276,9 @@ router.put("/:billId/item-payments/:itemPaymentId/:paymentIndex", authorize("bil
       });
     }
     
-    // الحصول على الفاتورة
+    // الحصول على الفاتورة (مع الطلبات لحساب خصم الصنف عند تعديل الدفعة، وضمن مؤسسة المستخدم)
     const Bill = (await import('../models/Bill.js')).default;
-    const bill = await Bill.findById(billId);
+    const bill = await Bill.findOne({ _id: billId, ...organizationFilter(req.user) }).populate('orders');
     
     if (!bill) {
       return res.status(404).json({
@@ -275,6 +311,45 @@ router.put("/:billId/item-payments/:itemPaymentId/:paymentIndex", authorize("bil
     // حفظ الكمية القديمة
     const oldPayment = itemPayment.paymentHistory[paymentIndex];
     const oldQuantity = oldPayment.quantity;
+
+    // صافي سعر الوحدة بعد خصم الطلب — نفس منطق التحصيل في addPartialPaymentAggregated
+    let netUnitPrice = Number(itemPayment.pricePerUnit) || 0;
+    try {
+      const ord = (bill.orders || []).find((o) => String(o._id || o.id) === String(itemPayment.orderId));
+      const sub = (ord?.items || []).reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0);
+      if (sub > 0) {
+        const d = (Number(ord?.fixedDiscount?.amount) || 0) + (Number(ord?.discount) || 0);
+        netUnitPrice *= 1 - Math.min(1, Math.max(0, d / sub));
+      }
+    } catch {}
+
+    // مزامنة السجل الموحد للفاتورة: تعديل/إزالة الدفعة المقابلة بمفتاح منع التكرار
+    const syncUnifiedHistory = (entryKey, amountDiff, detailOldAmount, newDetailQty, newMethod, newDrawer) => {
+      if (!entryKey || !Array.isArray(bill.paymentHistory)) return;
+      const uhIdx = bill.paymentHistory.findIndex((h) => h.idempotencyKey === entryKey);
+      if (uhIdx < 0) return;
+      const uh = bill.paymentHistory[uhIdx];
+      uh.amount = round2((Number(uh.amount) || 0) + amountDiff);
+      if (Array.isArray(uh.details?.paidItems)) {
+        const dIdx = uh.details.paidItems.findIndex((d) =>
+          d.itemName === itemPayment.itemName && Math.abs((Number(d.amount) || 0) - detailOldAmount) < 0.01);
+        if (dIdx >= 0) {
+          if (newDetailQty === 0) {
+            uh.details.paidItems.splice(dIdx, 1);
+          } else {
+            uh.details.paidItems[dIdx].amount = round2((Number(uh.details.paidItems[dIdx].amount) || 0) + amountDiff);
+            uh.details.paidItems[dIdx].quantity = newDetailQty;
+          }
+        }
+      }
+      // طريقة/درج جديدين يُزامنان فقط لو القيد الموحد يغطي سطرًا واحدًا —
+      // قيد مجمّع لعدة أصناف لا يمكن نسبته لطريقة واحدة بعد تعديل صنف منه.
+      const singleLine = !Array.isArray(uh.details?.paidItems) || uh.details.paidItems.length <= 1;
+      if (singleLine && newMethod) uh.method = newMethod;
+      if (singleLine && newDrawer) uh.drawer = newDrawer;
+      if (uh.amount <= 0.005) bill.paymentHistory.splice(uhIdx, 1);
+      bill.markModified('paymentHistory');
+    };
     
     // التحقق من أن الكمية الجديدة لا تتجاوز الكمية المدفوعة في هذه الدفعة
     if (quantity > oldQuantity) {
@@ -290,6 +365,9 @@ router.put("/:billId/item-payments/:itemPaymentId/:paymentIndex", authorize("bil
       
       // حذف الدفعة من paymentHistory
       itemPayment.paymentHistory.splice(paymentIndex, 1);
+
+      // إزالة الدفعة المقابلة من السجل الموحد (حتى لا تُحتسب في التقارير والوردية)
+      syncUnifiedHistory(oldPayment.idempotencyKey, -oldAmount, oldAmount, 0);
       
       // إعادة حساب paidAmount و paidQuantity للصنف
       itemPayment.paidAmount = itemPayment.paymentHistory.reduce((sum, p) => sum + p.amount, 0);
@@ -331,11 +409,10 @@ router.put("/:billId/item-payments/:itemPaymentId/:paymentIndex", authorize("bil
       });
     }
     
-    // حساب المبلغ الجديد
-    const pricePerUnit = itemPayment.pricePerUnit;
-    const newAmount = quantity * pricePerUnit;
+    // حساب المبلغ الجديد بالصافي بعد خصم الطلب (وليس السعر الأصلي)
+    const newAmount = round2(quantity * netUnitPrice);
     const oldAmount = oldPayment.amount;
-    const amountDifference = newAmount - oldAmount;
+    const amountDifference = round2(newAmount - oldAmount);
     
     // التحقق من أن المبلغ الجديد لا يتجاوز الحد المسموح
     const newRemaining = bill.remaining - amountDifference;
@@ -358,6 +435,9 @@ router.put("/:billId/item-payments/:itemPaymentId/:paymentIndex", authorize("bil
     }
     itemPayment.paymentHistory[paymentIndex].editedAt = new Date();
     itemPayment.paymentHistory[paymentIndex].editedBy = req.user._id;
+
+    // مزامنة السجل الموحد بفرق المبلغ (تقارير/وردية متسقة مع الصنف)
+    syncUnifiedHistory(oldPayment.idempotencyKey, amountDifference, oldAmount, quantity, method, drawer);
     
     // إعادة حساب paidAmount و paidQuantity للصنف
     itemPayment.paidAmount = itemPayment.paymentHistory.reduce((sum, p) => sum + p.amount, 0);
@@ -394,6 +474,6 @@ router.put("/:billId/item-payments/:itemPaymentId/:paymentIndex", authorize("bil
       message: 'حدث خطأ أثناء تعديل الدفعة'
     });
   }
-});
+}));
 
 export default router;

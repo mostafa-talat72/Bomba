@@ -26,13 +26,15 @@ const shiftSchema = new mongoose.Schema(
         closedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
         closedByName: { type: String, default: null },
         closedAt: { type: Date, default: null },
-        // Computed at close from Bill.payments[] timestamps inside [openedAt, closedAt]
-        expectedCash: { type: Number, default: 0 }, // openingCash + cash payments
+        // Computed at close from Bill.payments[] + Bill.paymentHistory[] inside [openedAt, closedAt],
+        // minus Bill.refunds[] in the same window.
+        expectedCash: { type: Number, default: 0 }, // openingCash + cash payments − cash refunds
         cashPayments: { type: Number, default: 0 },
         cardPayments: { type: Number, default: 0 },
         transferPayments: { type: Number, default: 0 },
         otherPayments: { type: Number, default: 0 },
         paymentsCount: { type: Number, default: 0 },
+        refundsCount: { type: Number, default: 0 },
         billsCount: { type: Number, default: 0 },
         actualCash: { type: Number, default: null }, // counted by cashier at close
         difference: { type: Number, default: null }, // actualCash - expectedCash

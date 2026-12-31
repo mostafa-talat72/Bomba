@@ -34,6 +34,8 @@
     "seed:admin": "cd server && node scripts/seedAdmin.js",
     "migrate:tables": "cd server && node scripts/migrateTableReferences.js",
     "check:replica": "node server/scripts/checkReplicaSet.js",
+    "repairs:check": "npm --prefix server run repairs:check",
+    "repairs:apply": "npm --prefix server run repairs:apply",
     "init:replica": "node server/scripts/initializeReplicaSet.js",
     "sync:initial": "node server/scripts/initialSync.js",
     "desktop:dev": "npm --prefix desktop run dev",

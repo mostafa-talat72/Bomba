@@ -182,6 +182,8 @@ interface AppContextType {
   updateReportSettings: (settings: any) => Promise<boolean>;
   canManageReports: () => Promise<any>;
   sendReportNow: () => Promise<boolean>;
+  getReportDeliveryStatus: () => Promise<any>;
+  retryReportDelivery: (id: string) => Promise<any>;
   canManagePayroll: () => Promise<any>;
   updatePayrollPermissions: (permissions: any) => Promise<boolean>;
 }
@@ -380,6 +382,8 @@ const AppContextInner: React.FC<{ children: ReactNode }> = ({ children }) => {
     updateReportSettings: data.updateReportSettings,
     canManageReports: data.canManageReports,
     sendReportNow: data.sendReportNow,
+    getReportDeliveryStatus: data.getReportDeliveryStatus,
+    retryReportDelivery: data.retryReportDelivery,
     canManagePayroll: data.canManagePayroll,
     updatePayrollPermissions: data.updatePayrollPermissions,
   }), [

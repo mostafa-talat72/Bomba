@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import Shift from "../models/Shift.js";
 import Bill from "../models/Bill.js";
 import { logAudit } from "../utils/auditHelper.js";
+import { round2 } from "../utils/money.js";
 
 const getOrgId = (req) => req.user.organization?._id || req.user.organization;
 const deviceIdOf = (req) => req.headers?.["x-instance-id"] || null;
@@ -26,37 +27,106 @@ const claimShift = async (shift, req) => {
 
 const isManager = (req) => ["admin", "owner"].includes(req.user?.role);
 
-// Sum MY payments inside [from, to] grouped by method (single aggregation).
+// Sum MY payments inside [from, to] grouped by method.
+// المصدران منفصلان تماماً (تأكيد reportController):
+//   - payments        : الدفعات الكاملة فقط.
+//   - paymentHistory  : الدفعات الجزئية (أصناف/جلسات) — كانت مُهمَلة قبل ذلك.
+// الاستردادات تُخصم من الإجماليات لأنها نقد خارج الدرج.
 const summarizePayments = async (orgId, from, to, userId) => {
-    const rows = await Bill.aggregate([
-        { $match: { organization: new mongoose.Types.ObjectId(orgId) } },
-        { $unwind: "$payments" },
-        {
-            $match: {
-                "payments.timestamp": { $gte: new Date(from), $lte: new Date(to) },
-                "payments.amount": { $gt: 0 },
-                "payments.user": new mongoose.Types.ObjectId(userId),
+    const organization = new mongoose.Types.ObjectId(orgId);
+    const user = new mongoose.Types.ObjectId(userId);
+    const start = new Date(from);
+    const end = new Date(to);
+
+    const [paymentRows, historyRows, refundRows] = await Promise.all([
+        Bill.aggregate([
+            { $match: { organization } },
+            { $unwind: "$payments" },
+            {
+                $match: {
+                    "payments.timestamp": { $gte: start, $lte: end },
+                    "payments.amount": { $gt: 0 },
+                    "payments.user": user,
+                    // رصيد الأصناف المحذوفة ليس نقدًا مقبوضًا في الوردية
+                    "payments.type": { $nin: ["credit", "credit-from-deleted-items"] },
+                },
             },
-        },
-        {
-            $group: {
-                _id: "$payments.method",
-                total: { $sum: "$payments.amount" },
-                count: { $sum: 1 },
-                bills: { $addToSet: "$_id" },
+            {
+                $group: {
+                    _id: "$payments.method",
+                    total: { $sum: "$payments.amount" },
+                    count: { $sum: 1 },
+                    bills: { $addToSet: "$_id" },
+                },
             },
-        },
+        ]),
+        Bill.aggregate([
+            { $match: { organization } },
+            { $unwind: "$paymentHistory" },
+            {
+                $match: {
+                    "paymentHistory.timestamp": { $gte: start, $lte: end },
+                    "paymentHistory.amount": { $gt: 0 },
+                    "paymentHistory.paidBy": user,
+                },
+            },
+            {
+                $group: {
+                    _id: "$paymentHistory.method",
+                    total: { $sum: "$paymentHistory.amount" },
+                    count: { $sum: 1 },
+                    bills: { $addToSet: "$_id" },
+                },
+            },
+        ]),
+        Bill.aggregate([
+            { $match: { organization } },
+            { $unwind: "$refunds" },
+            {
+                $match: {
+                    "refunds.timestamp": { $gte: start, $lte: end },
+                    "refunds.amount": { $gt: 0 },
+                    "refunds.user": user,
+                },
+            },
+            {
+                $group: {
+                    _id: "$refunds.method",
+                    total: { $sum: "$refunds.amount" },
+                    count: { $sum: 1 },
+                    bills: { $addToSet: "$_id" },
+                },
+            },
+        ]),
     ]);
+
+    const bucketOf = (method) =>
+        ["cash", "card", "transfer"].includes(method) ? method : "other";
+
     const byMethod = { cash: 0, card: 0, transfer: 0, other: 0 };
     let paymentsCount = 0;
+    let refundsCount = 0;
     const billIds = new Set();
-    for (const r of rows) {
-        const method = ["cash", "card", "transfer"].includes(r._id) ? r._id : "other";
-        byMethod[method] += r.total || 0;
-        paymentsCount += r.count || 0;
-        for (const id of r.bills || []) billIds.add(String(id));
-    }
-    return { byMethod, paymentsCount, billsCount: billIds.size };
+
+    const addRows = (rows, sign = 1) => {
+        for (const row of rows) {
+            const bucket = bucketOf(row._id);
+            byMethod[bucket] += sign * (row.total || 0);
+            if (sign > 0) paymentsCount += row.count || 0;
+            else refundsCount += row.count || 0;
+            for (const id of row.bills || []) billIds.add(String(id));
+        }
+    };
+
+    addRows(paymentRows);
+    addRows(historyRows);
+    addRows(refundRows, -1);
+
+    Object.keys(byMethod).forEach((key) => {
+        byMethod[key] = round2(byMethod[key]);
+    });
+
+    return { byMethod, paymentsCount, refundsCount, billsCount: billIds.size };
 };
 
 // @desc    Get MY current open shift (if any)
@@ -118,33 +188,63 @@ export const closeShift = async (req, res) => {
         }
         await claimShift(shift, req);
         const closedAt = new Date();
-        const { byMethod, paymentsCount, billsCount } = await summarizePayments(orgId, shift.openedAt, closedAt, userIdOf(req));
+        const { byMethod, paymentsCount, refundsCount, billsCount } = await summarizePayments(
+            orgId, shift.openedAt, closedAt, userIdOf(req)
+        );
         const actualCash = Number(req.body?.actualCash);
         if (!Number.isFinite(actualCash) || actualCash < 0) {
             return res.status(400).json({ success: false, message: "المبلغ الفعلي غير صالح" });
         }
-        const expectedCash = (shift.openingCash || 0) + byMethod.cash;
-        shift.status = "closed";
-        shift.closedBy = req.user._id;
-        shift.closedByName = req.user.name || null;
-        shift.closedAt = closedAt;
-        shift.expectedCash = Math.round(expectedCash * 100) / 100;
-        shift.cashPayments = byMethod.cash;
-        shift.cardPayments = byMethod.card;
-        shift.transferPayments = byMethod.transfer;
-        shift.otherPayments = byMethod.other;
-        shift.paymentsCount = paymentsCount;
-        shift.billsCount = billsCount;
-        shift.actualCash = actualCash;
-        shift.difference = Math.round((actualCash - expectedCash) * 100) / 100;
-        if (req.body?.notes !== undefined) shift.notes = req.body.notes;
-        await shift.save();
+        // النقد المتوقع = عهدة الافتتاح + نقد الدفعات − نقد الاستردادات.
+        const expectedCash = round2((shift.openingCash || 0) + byMethod.cash);
+
+        // إغلاق ذرّي: أول طلب يغيّر الحالة من open يفوز؛ أي طلب متزامن آخر يفشل بـ409
+        // بدلاً من الكتابة فوق النتيجة أو إغلاق وردية مغلقة مرتين.
+        const updated = await Shift.findOneAndUpdate(
+            { _id: shift._id, status: "open" },
+            {
+                $set: {
+                    status: "closed",
+                    closedBy: req.user._id,
+                    closedByName: req.user.name || null,
+                    closedAt,
+                    expectedCash,
+                    cashPayments: byMethod.cash,
+                    cardPayments: byMethod.card,
+                    transferPayments: byMethod.transfer,
+                    otherPayments: byMethod.other,
+                    paymentsCount,
+                    refundsCount,
+                    billsCount,
+                    actualCash: round2(actualCash),
+                    difference: round2(actualCash - expectedCash),
+                    ...(req.body?.notes !== undefined ? { notes: req.body.notes } : {}),
+                },
+            },
+            { new: true }
+        );
+
+        if (!updated) {
+            return res.status(409).json({
+                success: false,
+                code: "SHIFT_ALREADY_CLOSED",
+                message: "تم إغلاق هذه الوردية بالفعل على جهاز آخر — أعد تحميل البيانات",
+            });
+        }
+
         logAudit({
-            action: "shift.closed", collection: "shifts", documentId: shift._id,
+            action: "shift.closed", collection: "shifts", documentId: updated._id,
             user: req.user, organization: orgId, deviceId: deviceIdOf(req),
-            details: { expectedCash: shift.expectedCash, actualCash, difference: shift.difference, billsCount },
+            details: {
+                expectedCash: updated.expectedCash,
+                actualCash: updated.actualCash,
+                difference: updated.difference,
+                paymentsCount,
+                refundsCount,
+                billsCount,
+            },
         }).catch(() => {});
-        res.json({ success: true, message: "تم إغلاق الوردية", data: shift });
+        res.json({ success: true, message: "تم إغلاق الوردية", data: updated });
     } catch (error) {
         res.status(500).json({ success: false, message: "فشل إغلاق الوردية", error: error.message });
     }

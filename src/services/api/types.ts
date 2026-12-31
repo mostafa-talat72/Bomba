@@ -2,6 +2,8 @@
 export interface ApiResponse<T = any> {
   success: boolean;
   message?: string;
+  /** رمز الخطأ من السيرفر (مثل STALE_BILL / BILL_BUSY) */
+  code?: string;
   disabled?: boolean;
   errors?: unknown;
   details?: unknown;
@@ -513,6 +515,8 @@ export interface PayForItemsRequest {
   }>;
   paymentMethod: 'cash' | 'card' | 'transfer' | 'e_wallet';
   drawer?: CashDrawer;
+  /** مفتاح منع تكرار الدفع — أعد استخدام نفس المفتاح عند إعادة المحاولة. */
+  idempotencyKey?: string;
 }
 
 export interface PayForItemsResponse extends Bill {

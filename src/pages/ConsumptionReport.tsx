@@ -8,15 +8,14 @@ import {
   FireOutlined,
   ShoppingFilled,
   ReloadOutlined,
-  DownloadOutlined,
+  FilePdfOutlined,
+  FileExcelOutlined,
   BarChartOutlined,
   ExclamationCircleOutlined,
   PrinterOutlined,
   EyeOutlined,
   EyeInvisibleOutlined
 } from '@ant-design/icons';
-import jsPDF from 'jspdf';
-import 'jspdf-autotable';
 import dayjs, { Dayjs } from 'dayjs';
 import { workdayRange } from '../utils/workday';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
@@ -107,11 +106,11 @@ const ConsumptionReport = () => {
     
     if (language === 'ar') {
       if (hours > 0 && minutes > 0) {
-        return `${formatDecimal(hours, language)} س ${formatDecimal(minutes, language)} د`;
+        return `${formatDecimal(hours, language)} ${t('consumptionReport.hoursShort')} ${formatDecimal(minutes, language)} ${t('consumptionReport.minutesShort')}`;
       } else if (hours > 0) {
-        return `${formatDecimal(hours, language)} س`;
+        return `${formatDecimal(hours, language)} ${t('consumptionReport.hoursShort')}`;
       } else {
-        return `${formatDecimal(minutes, language)} د`;
+        return `${formatDecimal(minutes, language)} ${t('consumptionReport.minutesShort')}`;
       }
     } else if (language === 'fr') {
       if (hours > 0 && minutes > 0) {
@@ -136,6 +135,7 @@ const ConsumptionReport = () => {
     const [start, end] = workdayRange();
     return [start, end];
   });
+  const [exporting, setExporting] = useState<null | 'pdf' | 'xlsx'>(null);
   const [timeRange, setTimeRange] = useState<[Dayjs, Dayjs]>([
     dayjs().set('hour', 7).set('minute', 0),
     dayjs().set('hour', 7).set('minute', 0),
@@ -840,127 +840,30 @@ const ConsumptionReport = () => {
     })();
   }, [location.state, loading, dataReady, printReport, logout]);
 
-  const exportToPDF = () => {
-    setLoading(true);
+  // تصدير احترافي من السيرفر (PDF / Excel) لنفس الفترة المعروضة.
+  const handleExport = async (format: 'pdf' | 'xlsx') => {
+    if (exporting) return;
+    setExporting(format);
     try {
-      // Create a new PDF document
-      const doc = new jsPDF('p', 'mm', 'a4');
-      const pageWidth = doc.internal.pageSize.getWidth();
-
-      // Add title
-      doc.setFontSize(18);
-      doc.setTextColor(0, 0, 0);
-      doc.text('تقرير الاستهلاك', pageWidth / 2, 20, { align: 'center' });
-
-      // Add date range with translated AM/PM
-      doc.setFontSize(12);
-      const startFormatted = replaceAMPM(dateRange[0].format('YYYY/MM/DD hh:mm A'));
-      const endFormatted = replaceAMPM(dateRange[1].format('YYYY/MM/DD hh:mm A'));
-      const dateRangeText = `الفترة من ${startFormatted} إلى ${endFormatted}`;
-      doc.text(dateRangeText, pageWidth / 2, 30, { align: 'center' });
-
-      // Add total sales
-      doc.setFontSize(14);
-      const finalTotal = totalSales - discounts.totalDiscounts;
-      doc.text(`إجمالي المبيعات: ${finalTotal.toFixed(2)} ج.م`, 20, 45);
-      if (discounts.totalDiscounts > 0) {
-        doc.setFontSize(10);
-        doc.text(`(المجموع: ${totalSales.toFixed(2)} | الخصومات: -${discounts.totalDiscounts.toFixed(2)})`, 20, 52);
-      }
-      doc.text(`عدد الأصناف: ${allItems.length}`, pageWidth - 20, 45, { align: 'right' });
-
-      // Add a line separator
-      doc.setDrawColor(200, 200, 200);
-      doc.line(20, 50, pageWidth - 20, 50);
-
-      // Function to add a table for a category
-      const addCategoryTable = (category: string, items: ConsumptionItem[], startY: number) => {
-        const headers = [['الكمية', 'سعر الوحدة', 'الإجمالي', 'اسم الصنف']];
-        const data = items.map(item => {
-          const isGamingDevice = item.category === '__PLAYSTATION__' || item.category === '__COMPUTER__';
-          const quantityDisplay = isGamingDevice 
-            ? formatDuration(item.quantity, i18n.language)
-            : formatDecimal(Math.round(item.quantity), i18n.language);
-          const priceDisplay = isGamingDevice 
-            ? '-' 
-            : item.price.toFixed(2) + ' ج.م';
-          
-          return [
-            quantityDisplay,
-            priceDisplay,
-            item.total.toFixed(2) + ' ج.م',
-            item.name
-          ];
-        });
-
-        // Add category title
-        doc.setFontSize(14);
-        doc.text(category, 20, startY + 10);
-
-        // Add table
-        (doc as any).autoTable({
-          startY: startY + 15,
-          head: headers,
-          body: data,
-          margin: { left: 20, right: 20 },
-          styles: {
-            font: 'tajawal',
-            textColor: [0, 0, 0],
-            halign: 'right',
-            cellPadding: 3,
-            fontSize: 10
-          },
-          headStyles: {
-            fillColor: [41, 128, 185],
-            textColor: [255, 255, 255],
-            fontStyle: 'bold'
-          },
-          alternateRowStyles: {
-            fillColor: [245, 245, 245]
-          },
-          columnStyles: {
-            0: { cellWidth: 20, halign: 'center' },
-            1: { cellWidth: 30, halign: 'left' },
-            2: { cellWidth: 30, halign: 'left' },
-            3: { cellWidth: 'auto', halign: 'right' }
-          }
-        });
-
-        // Add total for the category
-        const categoryTotal = calculateTotal(items);
-        doc.setFontSize(12);
-        doc.text(`إجمالي ${category}: ${categoryTotal.toFixed(2)} ج.م`, pageWidth - 20, (doc as any).lastAutoTable.finalY + 10, { align: 'right' });
-
-        return (doc as any).lastAutoTable.finalY + 15;
-      };
-
-      let currentY = 60;
-
-      // Add all items table
-      if (allItems.length > 0) {
-        currentY = addCategoryTable('الكل', allItems, currentY);
-      }
-
-      // Add tables for each category
-      Object.entries(consumptionData).forEach(([category, items]) => {
-        if (items.length > 0) {
-          // Add new page if needed
-          if (currentY > 250) {
-            doc.addPage();
-            currentY = 30;
-          }
-          currentY = addCategoryTable(category, items, currentY);
-        }
+      const blob = await api.exportConsumptionReport(format, {
+        startDate: dateRange[0].toDate().toISOString(),
+        endDate: dateRange[1].toDate().toISOString(),
       });
-
-      // Save the PDF
-      doc.save(`تقرير_الاستهلاك_${dateRange[0].format('YYYY-MM-DD')}_${dateRange[1].format('YYYY-MM-DD')}.pdf`);
-
-      toast.success(t('consumptionReport.messages.exportSuccess'));
-    } catch (error) {
-      toast.error(t('consumptionReport.messages.exportError'));
+      const start = dateRange[0].format('YYYY-MM-DD');
+      const end = dateRange[1].format('YYYY-MM-DD');
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `تقرير-الاستهلاك-${start}-${end}.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      toast.success(t('consumptionReport.messages.exportSuccess', 'تم تصدير التقرير بنجاح'));
+    } catch (error: any) {
+      toast.error(error?.message || t('consumptionReport.messages.exportError', 'فشل تصدير التقرير'));
     } finally {
-      setLoading(false);
+      setExporting(null);
     }
   };
 
@@ -1578,11 +1481,22 @@ const ConsumptionReport = () => {
               <span>{t('consumptionReport.buttons.print')}</span>
             </button>
             <button
-              onClick={() => exportToPDF()}
-              className="w-full md:w-auto flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 dark:from-blue-600 dark:to-blue-700 dark:hover:from-blue-700 dark:hover:to-blue-800 text-white rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 font-medium border-0"
+              onClick={() => void handleExport('pdf')}
+              disabled={!!exporting}
+              title={t('consumptionReport.buttons.exportPdfHint', 'تصدير تقرير الاستهلاك كملف PDF')}
+              className="w-full md:w-auto flex items-center justify-center gap-2 px-4 py-2.5 bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-600 dark:text-red-300 border border-red-100 dark:border-red-900/40 rounded-xl shadow-md font-bold transition-colors disabled:opacity-50"
             >
-              <DownloadOutlined />
-              <span>{t('consumptionReport.buttons.export')}</span>
+              <FilePdfOutlined />
+              <span>{exporting === 'pdf' ? t('consumptionReport.buttons.exporting', 'جارٍ التصدير…') : t('consumptionReport.buttons.exportPdf', 'تصدير PDF')}</span>
+            </button>
+            <button
+              onClick={() => void handleExport('xlsx')}
+              disabled={!!exporting}
+              title={t('consumptionReport.buttons.exportExcelHint', 'تصدير تقرير الاستهلاك كملف Excel')}
+              className="w-full md:w-auto flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-100 dark:border-emerald-900/40 rounded-xl shadow-md font-bold transition-colors disabled:opacity-50"
+            >
+              <FileExcelOutlined />
+              <span>{exporting === 'xlsx' ? t('consumptionReport.buttons.exporting', 'جارٍ التصدير…') : t('consumptionReport.buttons.exportExcel', 'تصدير Excel')}</span>
             </button>
           </div>
         </div>

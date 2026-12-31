@@ -1,4 +1,5 @@
 import Logger from '../../middleware/logger.js';
+import { isCollectionExcluded } from '../../config/syncConfig.js';
 import { isViableReplacementDoc, missingRequiredFields } from '../../utils/syncReplaceGuard.js';
 
 /**
@@ -46,7 +47,8 @@ class BidirectionalInitialSync {
             const collections = await atlasConnection.db.listCollections().toArray();
             const collectionsToSync = collections
                 .map(c => c.name)
-                .filter(name => !name.startsWith('system.') && name !== '_origin_tracking');
+                .filter(name => !name.startsWith('system.') && name !== '_origin_tracking')
+                .filter(name => !isCollectionExcluded(name, { bidirectional: true }));
 
             let totalAtlasToLocalNew = 0;
             let totalAtlasToLocalUpdated = 0;

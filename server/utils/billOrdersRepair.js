@@ -97,9 +97,20 @@ export const runBillOrdersAutoRepair = async ({ silent = false, dryRun = false }
             }
             // table
             let normalizedTable = bill.table;
-            if (bill.table && typeof bill.table === "object" && bill.table._id) {
+            // BSON ObjectId exposes an `_id` getter that returns itself, so we
+            // must exclude ObjectId instances before treating the value as a
+            // populated document (otherwise we rewrite the same value forever).
+            const isPopulatedTable =
+                bill.table &&
+                typeof bill.table === "object" &&
+                !(bill.table instanceof mongoose.Types.ObjectId) &&
+                bill.table._bsontype !== "ObjectID" &&
+                bill.table._bsontype !== "ObjectId" &&
+                bill.table._id;
+            if (isPopulatedTable) {
                 normalizedTable = bill.table._id;
                 normalizedTableCount++;
+                changed = true;
             }
             if (changed) {
                 const updateDoc = {};

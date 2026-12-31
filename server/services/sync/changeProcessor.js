@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import Logger from '../../middleware/logger.js';
-import syncConfig from '../../config/syncConfig.js';
+import syncConfig, { INTERNAL_COLLECTIONS } from '../../config/syncConfig.js';
 import DeviceValidator from '../validation/deviceValidator.js';
 import BillValidator from '../validation/billValidator.js';
 import { rehydrateDocument } from '../../utils/bsonRehydrate.js';
@@ -1486,15 +1486,16 @@ class ChangeProcessor {
                 }
             }
 
-            // Update the config (this will affect shouldApplyChange checks)
-            syncConfig.bidirectionalSync.excludedCollections = collections;
+            // Update the config (this will affect shouldApplyChange checks).
+            // Local-only collections are always merged back in.
+            syncConfig.bidirectionalSync.excludedCollections = [...new Set([...INTERNAL_COLLECTIONS, ...collections])];
 
-            Logger.info(`[ChangeProcessor] Updated excluded collections: ${collections.join(', ') || 'none'}`);
+            Logger.info(`[ChangeProcessor] Updated excluded collections: ${syncConfig.bidirectionalSync.excludedCollections.join(', ') || 'none'}`);
 
             return {
                 success: true,
                 message: 'Excluded collections updated successfully',
-                excludedCollections: collections
+                excludedCollections: syncConfig.bidirectionalSync.excludedCollections
             };
 
         } catch (error) {

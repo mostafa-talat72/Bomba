@@ -64,9 +64,10 @@ export async function updateTableStatusIfNeeded(tableId, organizationId, io = nu
  * @param {import('mongoose').Types.ObjectId|string|null} options.organizationId - filter by organization (optional)
  * @param {boolean} options.logResults - whether to log results
  * @param {boolean} options.silentIfNoFix - if true, log only when fixes were needed (for periodic job)
- * @returns {Promise<{total:number,fixed:number,occupied:number,empty:number,details:Array}>}
+ * @param {boolean} options.dryRun - when true, report mismatches without writing anything
+ * @returns {Promise<{total:number,fixed:number,wouldFix:number,occupied:number,empty:number,dryRun:boolean,details:Array}>}
  */
-export async function fixAllTableStatuses({ organizationId = null, logResults = true, silentIfNoFix = false } = {}) {
+export async function fixAllTableStatuses({ organizationId = null, logResults = true, silentIfNoFix = false, dryRun = false } = {}) {
     try {
         const query = {};
         if (organizationId) query.organization = organizationId;
@@ -115,16 +116,17 @@ export async function fixAllTableStatuses({ organizationId = null, logResults = 
         }
 
         let fixed = 0;
-        if (bulkOps.length > 0) {
+        const wouldFix = bulkOps.length;
+        if (wouldFix > 0 && !dryRun) {
             const result = await Table.bulkWrite(bulkOps);
             fixed = result.modifiedCount ?? bulkOps.length;
         }
 
         if (logResults) {
-            const shouldLog = silentIfNoFix ? fixed > 0 : true;
+            const shouldLog = silentIfNoFix ? wouldFix > 0 : true;
             if (shouldLog) {
-                if (fixed > 0) {
-                    Logger.info(`🔧 Table status auto-fix: fixed ${fixed}/${tables.length} tables (occupied:${occupied} empty:${empty})`);
+                if (wouldFix > 0) {
+                    Logger.info(`🔧 Table status auto-fix: ${dryRun ? "would fix" : "fixed"} ${wouldFix}/${tables.length} tables (occupied:${occupied} empty:${empty})`);
                     details.forEach((d) => {
                         Logger.info(`  ✓ Table ${d.number} (${d.tableId}) ${d.oldStatus} -> ${d.newStatus}`);
                     });
@@ -134,7 +136,7 @@ export async function fixAllTableStatuses({ organizationId = null, logResults = 
             }
         }
 
-        return { total: tables.length, fixed, occupied, empty, details };
+        return { total: tables.length, fixed, wouldFix, occupied, empty, details, dryRun };
     } catch (error) {
         Logger.error("❌ Table status auto-fix failed:", error.message);
         throw error;

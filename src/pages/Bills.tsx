@@ -33,6 +33,7 @@ import { DrawerSelect } from '../components/ui/DrawerSelect';
 import { defaultDrawerForFulfillment, drawerLabel, drawerIcon, type CashDrawer } from '../utils/paymentDrawer';
 import BillItemsEditModal from '../components/tables/BillItemsEditModal';
 import { printBill } from '../utils/printBill';
+import MenuHierarchyFilter, { type MenuFilterValue } from '../components/MenuHierarchyFilter';
 
 const getAntdLocale = (language: string) => {
   switch (language) {
@@ -78,6 +79,8 @@ const Bills = () => {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
+  // فلتر المنيو (قسم/فئة/صنف): الفواتير المحتوية على الأصناف المطابقة فقط
+  const [menuFilter, setMenuFilter] = useState<MenuFilterValue>({ sectionIds: [], categoryIds: [], itemIds: [] });
 
   const [bills, setBills] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
@@ -503,10 +506,13 @@ const Bills = () => {
     if (statusFilter === 'draft') params.status = 'draft,partial,overdue';
     else if (statusFilter !== 'all') params.status = statusFilter;
     if (debouncedSearch) params.q = debouncedSearch;
+    if (menuFilter.sectionIds.length) params.menuSectionIds = menuFilter.sectionIds.join(',');
+    if (menuFilter.categoryIds.length) params.menuCategoryIds = menuFilter.categoryIds.join(',');
+    if (menuFilter.itemIds.length) params.menuItemIds = menuFilter.itemIds.join(',');
     params.sort = sortOrder;
     return params;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, typeFilter, statusFilter, sortOrder, dateRange[0]?.valueOf(), dateRange[1]?.valueOf()]);
+  }, [debouncedSearch, typeFilter, statusFilter, sortOrder, dateRange[0]?.valueOf(), dateRange[1]?.valueOf(), menuFilter.sectionIds.join(','), menuFilter.categoryIds.join(','), menuFilter.itemIds.join(',')]);
 
   const fetchPage = useCallback(async () => {
     setLoading(true);
@@ -746,6 +752,7 @@ const Bills = () => {
     setDateRange([start, end]);
     setTimeRange([dayjs().set('hour', 7).set('minute', 0), dayjs().set('hour', 7).set('minute', 0)]);
     setTypeFilter('all'); setStatusFilter('all'); setSearch(''); setDebouncedSearch(''); setPage(1);
+    setMenuFilter({ sectionIds: [], categoryIds: [], itemIds: [] });
   };
 
   const typeTabs: { key: TypeFilter; label: string }[] = [
@@ -824,6 +831,15 @@ const Bills = () => {
             {t('bills.reset', 'تصفير')}
           </button>
         </div>
+
+        {/* فلتر المنيو: قسم ← فئة ← صنف (يصفّي الكل: القائمة والإجماليات والتصدير) */}
+        <MenuHierarchyFilter
+          sections={menuSections}
+          categories={menuCategories}
+          items={menuItems}
+          value={menuFilter}
+          onChange={(v) => { setMenuFilter(v); setPage(1); }}
+        />
 
         <div className="flex gap-x-4 gap-y-2 flex-wrap items-center">
           <span className="flex gap-1.5 flex-wrap items-center">

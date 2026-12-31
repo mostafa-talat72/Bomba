@@ -490,6 +490,8 @@ const loadInitialData = async () => {
         }
         return next;
       });
+      // تحديث الفاتورة المفتوحة في مودال الدفع حتى لا تُرسل لقطة قديمة (409)
+      setSelectedBill(prev => (prev && sameId(prev, paid) ? { ...prev, ...paid } : prev));
     };
     window.addEventListener('bomba:bill-paid', handler);
     return () => window.removeEventListener('bomba:bill-paid', handler);
@@ -710,6 +712,43 @@ const loadInitialData = async () => {
   const [tableStatusFilter, setTableStatusFilter] = useState<'all' | 'occupied' | 'empty' | 'sessions'>('all');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const lastFocusedTableRef = useRef<Table | null>(null);
+
+  // شريط الفئات: كبير أعلى الصفحة، ويتحول لمدمج أثناء التمرير حتى لا يختفي تحت هيدر التطبيق
+  const [isBarCompact, setIsBarCompact] = useState(false);
+  const tablesPageRef = useRef<HTMLDivElement>(null);
+  const tablesBarRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const page = tablesPageRef.current;
+    if (!page) return;
+    const scroller = (isFullscreen ? page : page.closest('main')) as HTMLElement | null;
+    if (!scroller) return;
+    let frame = 0;
+    let compact = false;
+    let initialized = false;
+    const apply = () => {
+      frame = 0;
+      const y = scroller.scrollTop;
+      // عتبتان (دخول/خروج) لمنع الوميض لو عدّل المتصفح موضع التمرير عند تصغير الشريط
+      const next = compact ? y > 40 : y > 200;
+      if (!initialized || next !== compact) {
+        compact = next;
+        initialized = true;
+        setIsBarCompact(next);
+      }
+    };
+    apply();
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(apply);
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      scroller.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [isFullscreen]);
 
   // ── إدخال أرقام سريع (تحوّم على كارت ثم اكتب رقم) ──────────────────────
   const [quickDigits, setQuickDigits] = useState('');
@@ -2400,7 +2439,12 @@ const loadInitialData = async () => {
     setBills(prev => prev.map(b => String(b._id || b.id) === String(bill._id || bill.id) ? optimisticBill : b));
     if (selectedBill && String(selectedBill._id || selectedBill.id) === String(bill._id || bill.id)) setSelectedBill(optimisticBill as Bill);
     const result = await api.updatePayment(bill.id || bill._id, paymentData);
-    if (!result?.data) throw new Error('payment failed');
+    if (!result?.success || !result?.data) {
+      // رفض السيرفر (مثل 409 STALE_BILL): تراجع عن التحديث المتفائل وأظهر السبب
+      setBills(prev => prev.map(b => sameId(b, bill) ? bill : b));
+      if (selectedBill && sameId(selectedBill, bill)) setSelectedBill(bill);
+      throw new Error(result?.message || 'payment failed');
+    }
     // تأكيد بالبيانات الراجعة من السيرفر + تحديث حالة الطاولة لحظياً من نفس البيانات (بدون fetch حاجب).
     const paidTableId = getId((bill.table as any) ?? bill.table);
     setBills(prev => {
@@ -2443,9 +2487,9 @@ const loadInitialData = async () => {
         return;
       }
 
-      // تقريب مبلغ الدفع إذا كان يساوي المتبقي بالكامل
+      // تقريب مبلغ الدفع إذا كان يساوي المتبقي بالكامل (تقريب واحد من الإجمالي الأصلي — لا مزدوج)
       let payVal = parseFloat(paymentAmount);
-      const roundedRemaining = applyRounding(Math.max(0, effectiveTotal - (selectedBill.paid || 0)));
+      const roundedRemaining = applyRounding(Math.max(0, (selectedBill.total || 0) - (selectedBill.paid || 0)));
       if (!isNaN(payVal) && roundedRemaining >= 0 && Math.abs(payVal - (selectedBill.remaining || 0)) < 0.011 && roundedRemaining !== (selectedBill.remaining || 0)) {
         payVal = roundedRemaining;
       }
@@ -2455,7 +2499,7 @@ const loadInitialData = async () => {
       handleClosePaymentModal();
       showNotification(t('billing.notifications.paymentSuccess'), 'success');
       scheduleBackgroundRefetch(true);
-    } catch { showNotification(t('billing.notifications.paymentError'), 'error'); }
+    } catch (e: any) { showNotification(e?.message || t('billing.notifications.paymentError'), 'error'); }
     finally { setIsProcessingPayment(false); splitPartsRef.current = null; }
   };
 
@@ -2510,7 +2554,7 @@ const loadInitialData = async () => {
         paymentAmount: remaining, method: paymentMethod, reference: '',
         drawer: paymentDrawer,
       } as any);
-      if (result?.data) {
+      if (result?.success && result?.data) {
         const finalPaidBill = result.data;
         const tableId = String((finalPaidBill.table as any)?._id || finalPaidBill.table || '');
         setBills(prev => {
@@ -2538,9 +2582,15 @@ const loadInitialData = async () => {
         }
         // مزامنة خلفية غير حاجبة بدل fetchTables/fetchBills المتزامنين.
         scheduleBackgroundRefetch(true);
+      } else {
+        // رفض السيرفر: تراجع عن التحديث المتفائل وأظهر السبب الفعلي
+        setBills(prev => prev.map(b => sameId(b, billToPayFull) ? billToPayFull : b));
+        showNotification(result?.message || t('billing.notifications.payFullBillError'), 'error');
+        scheduleBackgroundRefetch(true);
       }
-    } catch {
-      showNotification(t('billing.notifications.payFullBillError'), 'error');
+    } catch (e: any) {
+      setBills(prev => prev.map(b => sameId(b, billToPayFull) ? billToPayFull : b));
+      showNotification(e?.message || t('billing.notifications.payFullBillError'), 'error');
     } finally {
       paymentActionLockRef.current = false;
       setIsProcessingPayment(false);
@@ -2579,7 +2629,7 @@ const loadInitialData = async () => {
         paymentAmount: remaining, method: paymentMethod, reference: '',
         drawer: paymentDrawer,
       } as any);
-      if (result?.data) {
+      if (result?.success && result?.data) {
         const finalPaidBill = result.data;
         const tableId = getId((finalPaidBill.table as any) ?? finalPaidBill.table);
         setBills(prev => {
@@ -2608,9 +2658,16 @@ const loadInitialData = async () => {
         // مزامنة خلفية غير حاجبة بدل fetchTables/fetchBills المتزامنين.
         scheduleBackgroundRefetch(true);
       } else {
+        setBills(prev => prev.map(b => sameId(b, bill) ? bill : b));
+        showNotification(result?.message || t('billing.notifications.payFullBillError'), 'error');
+        scheduleBackgroundRefetch(true);
         setIsProcessingPayment(false);
       }
-    } catch { showNotification(t('billing.notifications.payFullBillError'), 'error'); setIsProcessingPayment(false); }
+    } catch (e: any) {
+      setBills(prev => prev.map(b => sameId(b, bill) ? bill : b));
+      showNotification(e?.message || t('billing.notifications.payFullBillError'), 'error');
+      setIsProcessingPayment(false);
+    }
   };
 
   // طباعة + دفع كامل من نافذة الدفع: يدفع أولاً ثم يطبع مرة واحدة فقط.
@@ -2635,7 +2692,7 @@ const loadInitialData = async () => {
         paymentAmount: remaining, method, reference: '',
         drawer: paymentDrawer,
       } as any);
-      if (result?.data) {
+      if (result?.success && result?.data) {
         const finalPaidBill = result.data;
         const tableId = getId((finalPaidBill.table as any) ?? finalPaidBill.table);
         setBills(prev => {
@@ -2659,8 +2716,11 @@ const loadInitialData = async () => {
           showNotification(t('tables.printPayError'), 'error');
         }
         scheduleBackgroundRefetch(true);
+      } else {
+        showNotification(result?.message || t('billing.notifications.payFullBillError'), 'error');
+        scheduleBackgroundRefetch(true);
       }
-    } catch { showNotification(t('billing.notifications.payFullBillError'), 'error'); }
+    } catch (e: any) { showNotification(e?.message || t('billing.notifications.payFullBillError'), 'error'); }
     finally { setIsProcessingPayment(false); }
   };
 
@@ -3328,8 +3388,15 @@ lastFocusedTableRef.current = tb; handleQuickBilling(tb, e); }, [handleQuickBill
 
 
   // ── RENDER ────────────────────────────────────────────────────────────────
+  const tableStatusFilters = [
+    { id: 'all', label: t('billing.filters.all'), icon: '🗂️' },
+    { id: 'occupied', label: t('tables.filterOccupied'), icon: '🔴' },
+    { id: 'empty', label: t('tables.filterEmpty'), icon: '🟢' },
+    { id: 'sessions', label: t('tables.filterSessions'), icon: '⏱️' },
+  ] as const;
+
   return (
-    <div data-tab-shift className={`space-y-1 sm:space-y-2 ${isFullscreen ? 'fixed inset-0 z-[100] bg-white dark:bg-gray-900 overflow-y-auto p-4' : '-mx-4 sm:-mx-6'}`}>
+    <div ref={tablesPageRef} data-tab-shift className={`space-y-1 sm:space-y-2 ${isFullscreen ? 'fixed inset-0 z-[100] bg-white dark:bg-gray-900 overflow-y-auto p-4' : '-mx-4 sm:-mx-6'}`}>
 
       {/* ── Payment Success Animation (#3) ── */}
       {showPaymentSuccessAnim && (
@@ -3356,18 +3423,32 @@ lastFocusedTableRef.current = tb; handleQuickBilling(tb, e); }, [handleQuickBill
         </ModalPortal>
       )}
 
-      {/* -- Sticky Departments Bar: ??????? ????? ???? ?????? ?? ????? -- */}
-      <div className="sticky top-0 z-[25] px-4 sm:px-6 py-2.5 bg-white/95 dark:bg-gray-900/95 backdrop-blur-md border-b border-orange-200 dark:border-orange-800 shadow-sm">
-        <div className="flex flex-col items-center gap-1.5">
-          <div className="flex flex-nowrap overflow-x-auto lg:flex-wrap items-center justify-between gap-2 sm:gap-3 w-full pb-1">
+      {/* -- شريط الفئات: كبير أعلى الصفحة، ومدمج أثناء التمرير تحت هيدر التطبيق -- */}
+      <div
+        ref={tablesBarRef}
+        style={{ top: isFullscreen ? '0px' : 'var(--app-header-h, 4rem)' }}
+        className={`sticky z-[25] px-4 sm:px-6 ${isBarCompact ? 'py-1.5' : 'py-2.5'} bg-white/95 dark:bg-gray-900/95 backdrop-blur-md border-b border-orange-200 dark:border-orange-800 shadow-sm`}
+      >
+        <div className={isBarCompact ? 'flex items-center gap-2' : 'flex flex-col items-center gap-1.5'}>
+          <div className={
+            isBarCompact
+              ? 'flex flex-nowrap items-center gap-1 min-w-0 flex-1 overflow-x-auto py-0.5'
+              : 'flex flex-nowrap overflow-x-auto lg:flex-wrap items-center justify-between gap-2 sm:gap-3 w-full pb-1'
+          }>
             <button
               onClick={() => { scrollToTop(); setActiveSectionFilter('all'); }}
-              className={"flex-shrink-0 w-20 sm:w-24 h-20 sm:h-24 flex flex-col items-center justify-center gap-1 rounded-xl border-2 text-xs sm:text-sm font-bold transition-all " + (activeSectionFilter === 'all'
-                ? 'bg-blue-600 border-blue-700 text-white shadow-md scale-[1.02]'
+              title={t('billing.filters.all')}
+              className={(isBarCompact
+                ? 'flex-shrink-0 flex items-center gap-1 h-8 px-2 rounded-lg border '
+                : 'flex-shrink-0 w-20 sm:w-24 h-20 sm:h-24 flex flex-col items-center justify-center gap-1 rounded-xl border-2 ')
+                + 'font-bold transition-all ' + (activeSectionFilter === 'all'
+                ? 'bg-blue-600 border-blue-700 text-white shadow-md' + (isBarCompact ? '' : ' scale-[1.02]')
                 : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-blue-400 hover:shadow-sm')}>
-              <span className="text-xl sm:text-2xl leading-none">🗂️</span>
-              <span className="truncate max-w-full px-1 text-[11px] sm:text-xs leading-tight">{t('billing.filters.all')}</span>
-              <span className={"text-[10px] px-1.5 py-0.5 rounded-full font-bold " + (activeSectionFilter === 'all' ? 'bg-white/25 text-white' : 'bg-blue-100 dark:bg-gray-700 text-blue-700 dark:text-gray-300')}>{activeTables.length}</span>
+              <span className={(isBarCompact ? 'text-sm' : 'text-xl sm:text-2xl') + ' leading-none'}>🗂️</span>
+              <span className={isBarCompact
+                ? 'whitespace-nowrap text-[11px] leading-none max-w-[7.5rem] truncate'
+                : 'truncate max-w-full px-1 text-[11px] sm:text-xs leading-tight'}>{t('billing.filters.all')}</span>
+              <span className={'text-[10px] rounded-full font-bold ' + (isBarCompact ? 'px-1 leading-none ' : 'px-1.5 py-0.5 ') + (activeSectionFilter === 'all' ? 'bg-white/25 text-white' : 'bg-blue-100 dark:bg-gray-700 text-blue-700 dark:text-gray-300')}>{activeTables.length}</span>
             </button>
             {activeTableSections.map(sec => {
               const sectionKey = getSectionKey(sec);
@@ -3378,55 +3459,92 @@ lastFocusedTableRef.current = tb; handleQuickBilling(tb, e); }, [handleQuickBill
               return (
                 <button key={sectionKey}
                   onClick={() => { scrollToTop(); setActiveSectionFilter(sectionKey); }}
-                  className={"flex-shrink-0 w-20 sm:w-24 h-20 sm:h-24 flex flex-col items-center justify-center gap-1 rounded-xl border-2 text-xs sm:text-sm font-bold transition-all overflow-hidden " + (isActive
-                    ? 'bg-blue-600 border-blue-700 text-white shadow-md scale-[1.02]'
+                  title={sec.name}
+                  className={(isBarCompact
+                    ? 'flex-shrink-0 flex items-center gap-1 h-8 px-2 rounded-lg border '
+                    : 'flex-shrink-0 w-20 sm:w-24 h-20 sm:h-24 flex flex-col items-center justify-center gap-1 rounded-xl border-2 ')
+                    + 'font-bold transition-all overflow-hidden ' + (isActive
+                    ? 'bg-blue-600 border-blue-700 text-white shadow-md' + (isBarCompact ? '' : ' scale-[1.02]')
                     : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-blue-400 hover:shadow-sm')}>
-                  <span className="text-xl sm:text-2xl leading-none flex-shrink-0">🪑</span>
-                  <span className="truncate max-w-full px-1 text-[11px] sm:text-xs leading-tight flex-shrink-0">{sec.name}</span>
-                  <span className={"text-[10px] px-1.5 py-0.5 rounded-full font-bold flex-shrink-0 whitespace-nowrap " + (isActive ? 'bg-white/25 text-white' : occ > 0 ? 'bg-red-100 dark:bg-gray-700 text-red-600 dark:text-red-300' : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400')}>
+                  <span className={(isBarCompact ? 'text-sm' : 'text-xl sm:text-2xl') + ' leading-none flex-shrink-0'}>🪑</span>
+                  <span className={(isBarCompact
+                    ? 'whitespace-nowrap text-[11px] leading-none max-w-[7.5rem] truncate'
+                    : 'truncate max-w-full px-1 text-[11px] sm:text-xs leading-tight') + ' flex-shrink-0'}>{sec.name}</span>
+                  <span className={'text-[10px] rounded-full font-bold flex-shrink-0 whitespace-nowrap ' + (isBarCompact ? 'px-1 leading-none ' : 'px-1.5 py-0.5 ') + (isActive ? 'bg-white/25 text-white' : occ > 0 ? 'bg-red-100 dark:bg-gray-700 text-red-600 dark:text-red-300' : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400')}>
                     {occ > 0 ? t('tables.sectionBusy', { count: occ }) : t('tables.sectionTables', { count: cnt })}
                   </span>
                 </button>
               );
             })}
-          </div>
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 w-full max-w-5xl mx-auto pt-2 mt-2 border-t border-gray-200 dark:border-gray-700/60">
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {([
-                { id: 'all', label: t('billing.filters.all'), icon: '🗂️' },
-                { id: 'occupied', label: t('tables.filterOccupied'), icon: '🔴' },
-                { id: 'empty', label: t('tables.filterEmpty'), icon: '🟢' },
-                { id: 'sessions', label: t('tables.filterSessions'), icon: '⏱️' },
-              ] as const).map(f => (
-                <button key={f.id}
-                  onClick={() => { scrollToTop(); setTableStatusFilter(f.id); }}
-                  className={"px-2.5 py-1 rounded-full border text-xs font-bold transition-all flex items-center gap-1 " + (tableStatusFilter === f.id
-                    ? 'bg-indigo-600 border-indigo-700 text-white shadow-md'
-                    : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-indigo-400 hover:shadow-sm')}>
-                  <span className="text-xs leading-none">{f.icon}</span>
-                  <span>{f.label}</span>
+            {isBarCompact && (
+              <>
+                <span className="mx-1 h-6 w-px bg-gray-200 dark:bg-gray-700 flex-shrink-0" />
+                {tableStatusFilters.map(f => (
+                  <button key={f.id}
+                    onClick={() => { scrollToTop(); setTableStatusFilter(f.id); }}
+                    className={'flex-shrink-0 flex items-center gap-1 px-2 py-1 rounded-full border text-[11px] font-bold transition-all ' + (tableStatusFilter === f.id
+                      ? 'bg-indigo-600 border-indigo-700 text-white shadow-md'
+                      : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-indigo-400 hover:shadow-sm')}>
+                    <span className="text-xs leading-none">{f.icon}</span>
+                    <span className="whitespace-nowrap">{f.label}</span>
+                  </button>
+                ))}
+                <button
+                  onClick={() => setSoundEnabledState(!soundEnabled)}
+                  title={soundEnabled ? t('tables.soundOff') : t('tables.soundOn')}
+                  className={'flex-shrink-0 flex items-center justify-center h-8 w-8 rounded-full border text-xs transition-all ' + (soundEnabled ? 'bg-emerald-50 dark:bg-emerald-900/40 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300' : 'bg-gray-100 dark:bg-gray-700 border-gray-200 dark:border-gray-600 text-gray-400 opacity-70')}>
+                  <span className="text-xs leading-none">🔔</span>
                 </button>
-              ))}
-              <button
-                onClick={() => setSoundEnabledState(!soundEnabled)}
-                title={soundEnabled ? t('tables.soundOff') : t('tables.soundOn')}
-                className={"px-2.5 py-1 rounded-full border text-xs font-bold transition-all flex items-center gap-1 " + (soundEnabled ? 'bg-emerald-50 dark:bg-emerald-900/40 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300' : 'bg-gray-100 dark:bg-gray-700 border-gray-200 dark:border-gray-600 text-gray-400 opacity-70')}>
-                <span className="text-xs leading-none">🔔</span>
-                <span className="hidden sm:inline">{soundEnabled ? t('tables.soundAvailable') : t('tables.soundMuted')}</span>
-              </button>
+              </>
+            )}
+          </div>
+          {!isBarCompact && (
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 w-full max-w-5xl mx-auto pt-2 mt-2 border-t border-gray-200 dark:border-gray-700/60">
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {tableStatusFilters.map(f => (
+                  <button key={f.id}
+                    onClick={() => { scrollToTop(); setTableStatusFilter(f.id); }}
+                    className={"px-2.5 py-1 rounded-full border text-xs font-bold transition-all flex items-center gap-1 " + (tableStatusFilter === f.id
+                      ? 'bg-indigo-600 border-indigo-700 text-white shadow-md'
+                      : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-indigo-400 hover:shadow-sm')}>
+                    <span className="text-xs leading-none">{f.icon}</span>
+                    <span>{f.label}</span>
+                  </button>
+                ))}
+                <button
+                  onClick={() => setSoundEnabledState(!soundEnabled)}
+                  title={soundEnabled ? t('tables.soundOff') : t('tables.soundOn')}
+                  className={"px-2.5 py-1 rounded-full border text-xs font-bold transition-all flex items-center gap-1 " + (soundEnabled ? 'bg-emerald-50 dark:bg-emerald-900/40 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300' : 'bg-gray-100 dark:bg-gray-700 border-gray-200 dark:border-gray-600 text-gray-400 opacity-70')}>
+                  <span className="text-xs leading-none">🔔</span>
+                  <span className="hidden sm:inline">{soundEnabled ? t('tables.soundAvailable') : t('tables.soundMuted')}</span>
+                </button>
+              </div>
+              <div className="relative w-full sm:w-64 flex-shrink-0">
+                <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={tableSearch}
+                  onChange={e => { setTableSearch(e.target.value); scrollToTop(); }}
+                  placeholder={t('tables.searchTablePlaceholder')}
+                  className="w-full pr-9 pl-3 py-1.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-sm text-gray-800 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
             </div>
-            <div className="relative w-full sm:w-64 flex-shrink-0">
+          )}
+          {isBarCompact && (
+            <div className="relative w-36 sm:w-56 flex-shrink-0">
               <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none" />
               <input
-                ref={searchInputRef}
                 type="text"
                 value={tableSearch}
-                  onChange={e => { setTableSearch(e.target.value); scrollToTop(); }}
+                onChange={e => setTableSearch(e.target.value)}
                 placeholder={t('tables.searchTablePlaceholder')}
+                aria-label={t('tables.searchTablePlaceholder')}
                 className="w-full pr-9 pl-3 py-1.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-sm text-gray-800 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 outline-none"
               />
             </div>
-          </div>
+          )}
         </div>
       </div>
 

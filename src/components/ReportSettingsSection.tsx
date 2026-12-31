@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { Mail, Clock, FileText, Users, Plus, X, AlertCircle, Check, Info, Send } from 'lucide-react';
+import { Mail, Clock, FileText, Users, Plus, X, AlertCircle, Check, Info, Send, Wifi, WifiOff, RefreshCw } from 'lucide-react';
 import LocalizedTimePicker from './common/LocalizedTimePicker';
 import dayjs, { Dayjs } from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
+import { useApp } from '../context/AppContext';
 import 'dayjs/locale/ar';
 import 'dayjs/locale/en';
 import 'dayjs/locale/fr';
@@ -65,6 +66,7 @@ export const ReportSettingsSection: React.FC<ReportSettingsSectionProps> = ({
 }) => {
   const { t } = useTranslation();
   const { language } = useLanguage();
+  const { getReportDeliveryStatus, retryReportDelivery } = useApp();
 
   const [settings, setSettings] = useState<ReportSettings>({
     dailyReportEnabled: initialSettings?.dailyReportEnabled ?? true,
@@ -80,6 +82,25 @@ export const ReportSettingsSection: React.FC<ReportSettingsSectionProps> = ({
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
   const [expandedEmail, setExpandedEmail] = useState<string | null>(null);
+  const [delivery, setDelivery] = useState<any>(null);
+  const [deliveryLoading, setDeliveryLoading] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+
+  const refreshDelivery = async () => {
+    if (!canManage) return;
+    setDeliveryLoading(true);
+    try {
+      const data = await getReportDeliveryStatus();
+      setDelivery(data);
+    } finally {
+      setDeliveryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    refreshDelivery();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canManage]);
 
   useEffect(() => {
     dayjs.locale(language);
@@ -221,8 +242,33 @@ export const ReportSettingsSection: React.FC<ReportSettingsSectionProps> = ({
       await onSendNow();
     } finally {
       setSending(false);
+      refreshDelivery();
     }
   };
+
+  const handleRetryDelivery = async (id: string) => {
+    setRetryingId(id);
+    try {
+      await retryReportDelivery(id);
+    } finally {
+      setRetryingId(null);
+      refreshDelivery();
+    }
+  };
+
+  const deliveryStatusLabel = (status?: string) => {
+    const key =
+      status === 'sent' ? 'deliveryStatusSent'
+        : status === 'partial' ? 'deliveryStatusPartial'
+          : status === 'failed' ? 'deliveryStatusFailed'
+            : status === 'expired' ? 'deliveryStatusExpired'
+              : 'deliveryStatusPending';
+    return t(`settings.organization.dailyReports.${key}`);
+  };
+
+  const pendingDeliveries = (delivery?.jobs || []).filter(
+    (job: any) => job.status !== 'sent'
+  );
 
   if (!canManage) {
     return (
@@ -568,6 +614,94 @@ export const ReportSettingsSection: React.FC<ReportSettingsSectionProps> = ({
             </div>
           )}
         </>
+      )}
+
+      {/* Email delivery status (durable outbox + automatic retry) */}
+      {canManage && (
+        <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 p-4">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-100">
+              {delivery?.internet?.online ? (
+                <Wifi className="h-4 w-4 text-green-600 dark:text-green-400" />
+              ) : (
+                <WifiOff className="h-4 w-4 text-red-600 dark:text-red-400" />
+              )}
+              <span>
+                {delivery?.internet?.online
+                  ? t('settings.organization.dailyReports.deliveryOnline')
+                  : t('settings.organization.dailyReports.deliveryOffline')}
+              </span>
+              {delivery?.pendingCount > 0 && (
+                <span className="bg-yellow-100 dark:bg-yellow-900/40 text-yellow-800 dark:text-yellow-200 text-xs px-2 py-0.5 rounded-full">
+                  {t('settings.organization.dailyReports.deliveryPendingCount', { count: delivery.pendingCount })}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={refreshDelivery}
+              disabled={deliveryLoading}
+              className="flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${deliveryLoading ? 'animate-spin' : ''}`} />
+              {t('settings.organization.dailyReports.deliveryRefresh')}
+            </button>
+          </div>
+
+          {pendingDeliveries.length > 0 ? (
+            <div className="mt-3 space-y-2">
+              {pendingDeliveries.slice(0, 3).map((job: any) => (
+                <div
+                  key={job._id}
+                  className="rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-3 text-sm"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-medium text-gray-800 dark:text-gray-100">
+                        {job.kind === 'monthly'
+                          ? t('settings.organization.dailyReports.deliveryMonthly')
+                          : t('settings.organization.dailyReports.deliveryDaily')}
+                      </span>
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200">
+                        {deliveryStatusLabel(job.status)}
+                      </span>
+                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                        {t('settings.organization.dailyReports.deliveryRecipients')}: {job.sentRecipients}/{job.totalRecipients}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRetryDelivery(job._id)}
+                      disabled={retryingId === job._id}
+                      className="text-xs bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded disabled:opacity-50"
+                    >
+                      {retryingId === job._id
+                        ? t('settings.organization.dailyReports.sending')
+                        : t('settings.organization.dailyReports.deliveryRetryNow')}
+                    </button>
+                  </div>
+                  {job.lastError && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400 break-words">
+                      {job.lastErrorCode === 'EXPIRED'
+                        ? t('settings.organization.dailyReports.deliveryErrorExpired')
+                        : job.lastError}
+                    </p>
+                  )}
+                  {job.nextRetryAt && (
+                    <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {t('settings.organization.dailyReports.deliveryNextRetry')}:{' '}
+                      {new Date(job.nextRetryAt).toLocaleString()}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+              {t('settings.organization.dailyReports.deliveryNoJobs')}
+            </p>
+          )}
+        </div>
       )}
 
       {/* Save Button */}

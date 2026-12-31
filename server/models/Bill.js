@@ -1,12 +1,20 @@
 import mongoose from "mongoose";
 import QRCode from "qrcode";
 import { applySyncMiddleware } from "../middleware/sync/syncMiddleware.js";
-import { stampUpdatedBy } from "../middleware/auditStamping.js";
+import { stampUpdatedBy, getAuditUserId } from "../middleware/auditStamping.js";
 import { auditPlugin } from "../utils/audit.js";
 import { getInstanceId } from "../utils/instanceId.js";
 import Logger from "../middleware/logger.js";
 import { bumpVersion } from "../utils/cacheVersion.js";
 import { normalizeCipher, applyCipher, decodeSerial, escapeRegExp } from "../utils/serialCipher.js";
+import {
+    round2,
+    percentAmount,
+    normalizeMoney,
+    moneyEquals,
+    coversAmount,
+    MONEY_EPSILON,
+} from "../utils/money.js";
 
 // Helper function to get item redistribution key
 // Uses menuItem ID if available, falls back to name|price for backward compatibility
@@ -145,6 +153,13 @@ const billSchema = new mongoose.Schema(
                 return Math.max(0, value || 0);
             }
         },
+        // رصيد تقريب الكاشير (فرق ≤ نصف جنيه عند تسوية الفاتورة) — يُحتسب
+        // ضمن المدفوع لكنه ليس نقدًا، فلا يدخل في مطابقة درج الوردية.
+        roundingCredit: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
         status: {
             type: String,
             enum: ["draft", "partial", "paid", "cancelled", "overdue"],
@@ -185,6 +200,45 @@ const billSchema = new mongoose.Schema(
                     ref: "User",
                     required: true,
                 },
+                // نوع الدفعة + مفتاح منع التكرار + مرجع السجل المالي.
+                type: {
+                    type: String,
+                    default: "full",
+                },
+                idempotencyKey: {
+                    type: String,
+                    default: null,
+                },
+                ledgerId: {
+                    type: mongoose.Schema.Types.ObjectId,
+                    ref: "PaymentLedger",
+                    default: null,
+                },
+            },
+        ],
+        // مرتجع للعميل (سالب من المدفوع) — لا يُحذف السجل أبدًا.
+        refunds: [
+            {
+                amount: { type: Number, required: true, min: 0 },
+                method: {
+                    type: String,
+                    enum: ["cash", "card", "transfer", "e_wallet"],
+                    default: "cash",
+                },
+                drawer: {
+                    type: String,
+                    enum: ["cashier", "hall", "takeaway", "delivery", "safe"],
+                    default: "safe",
+                },
+                reference: { type: String, default: null },
+                reason: { type: String, default: null },
+                user: {
+                    type: mongoose.Schema.Types.ObjectId,
+                    ref: "User",
+                    required: true,
+                },
+                timestamp: { type: Date, default: Date.now },
+                idempotencyKey: { type: String, default: null },
             },
         ],
         // partialPayments أُزيل — الدفعات تُدار عبر itemPayments + sessionPayments فقط
@@ -276,6 +330,9 @@ const billSchema = new mongoose.Schema(
                             enum: ["cashier", "hall", "takeaway", "delivery", "safe"],
                             default: "safe",
                         },
+                        idempotencyKey: { type: String, default: null },
+                        // 'redistribution' = ترحيل من صنف محذوف (ليس نقدًا جديدًا — تُتجاهل في التقارير)
+                        type: { type: String, default: "payment" },
                     },
                 ],
             },
@@ -333,6 +390,7 @@ const billSchema = new mongoose.Schema(
                             enum: ["cashier", "hall", "takeaway", "delivery", "safe"],
                             default: "safe",
                         },
+                        idempotencyKey: { type: String, default: null },
                     },
                 ],
             },
@@ -369,6 +427,7 @@ const billSchema = new mongoose.Schema(
                     enum: ["full", "partial-items", "partial-session", "mixed"],
                     required: true,
                 },
+                idempotencyKey: { type: String, default: null },
                 details: {
                     paidItems: [
                         {
@@ -608,11 +667,20 @@ billSchema.pre("save", async function (next) {
                     }
                 });
 
+                // معدلات خصم الطلبات — كل التسويات هنا بالصافي (نفس سياسة التحصيل)
+                const orderRateMap = new Map();
+                this.orders.forEach((order) => {
+                    const sub = (order.items || []).reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0);
+                    const d = (Number(order?.fixedDiscount?.amount) || 0) + (Number(order?.discount) || 0);
+                    orderRateMap.set(String(order._id), sub > 0 ? Math.min(1, Math.max(0, d / sub)) : 0);
+                });
+                const netLineAmount = (orderId, price, qty) =>
+                    round2((Number(price) || 0) * (Number(qty) || 0) * (1 - (orderRateMap.get(String(orderId)) || 0)));
+
                 // Track payments to redistribute
                 const paymentsToRedistribute = new Map(); // Map itemKey -> total paid amount
                 const removedPayments = [];
                 let totalRemovedAmount = 0;
-                let totalAdjustedAmount = 0;
                 
                 // First pass: collect payments from deleted items and track adjustments
                 this.itemPayments = this.itemPayments.filter(ip => {
@@ -634,128 +702,117 @@ billSchema.pre("save", async function (next) {
                         removedPayments.push({
                             itemName: ip.itemName,
                             itemId: ip.itemId,
+                            menuItemId: ip.menuItemId,
+                            pricePerUnit: ip.pricePerUnit,
                             paidAmount: paidAmount,
-                            paidQuantity: ip.paidQuantity || 0
+                            paidQuantity: ip.paidQuantity || 0,
+                            lastMethod: (ip.paymentHistory || []).slice(-1)[0]?.method || null,
                         });
                         totalRemovedAmount += paidAmount;
-                        
+
                         return false;
                     }
-                    
+
                     // Item still exists - check if quantity changed
                     const currentItem = currentOrderItems.get(ip.itemId);
                     if (currentItem && currentItem.quantity !== ip.quantity) {
                         const oldPaidAmount = ip.paidAmount || 0;
-                        
+
                         // Update item details
                         ip.itemName = currentItem.name;
                         ip.pricePerUnit = currentItem.price;
                         ip.quantity = currentItem.quantity;
                         ip.totalPrice = currentItem.price * currentItem.quantity;
-                        
+
                         // Adjust paid quantity if it exceeds new total quantity
                         if (ip.paidQuantity > currentItem.quantity) {
                             ip.paidQuantity = currentItem.quantity;
-                            ip.paidAmount = currentItem.price * currentItem.quantity;
+                            ip.paidAmount = netLineAmount(currentItem.orderId, currentItem.price, currentItem.quantity);
                             ip.isPaid = true;
-                            
-                            const adjustedAmount = oldPaidAmount - ip.paidAmount;
-                            totalAdjustedAmount += adjustedAmount;
-                            
-                           
+
+                            // الفرق مالٌ مقبوض فعلًا — يتحول لرصيد وليس ضياعًا
+                            this.addDeletedItemsCredit(oldPaidAmount - ip.paidAmount, `تعديل كمية: ${ip.itemName}`);
                         } else {
-                            // Recalculate paid amount based on current price
-                            ip.paidAmount = ip.paidQuantity * currentItem.price;
+                            // الصافي بعد خصم الطلب — وليس السعر الإجمالي
+                            ip.paidAmount = netLineAmount(currentItem.orderId, currentItem.price, ip.paidQuantity);
                             ip.isPaid = ip.paidQuantity >= ip.quantity;
                         }
                     }
-                    
+
                     return true;
                 });
 
-                // Second pass: redistribute payments using smart matching
+                // Second pass: إعادة توزيع مدفوعات الأصناف المحذوفة على أصناف مشابهة بالصافي،
+                // وأي مبلغ لا يجد هدفًا يتحول إلى رصيد (credit) بدل أن يضيع.
                 for (const [itemKey, totalPaidAmount] of paymentsToRedistribute) {
-                    if (totalPaidAmount <= 0) continue;
-                    
-                    // Find all items that can receive this payment (using smart matching)
-                    const eligibleItems = [];
-                    
-                    // Get a sample of the deleted item for comparison
-                    const deletedItemSample = removedPayments.find(rp => 
+                    if (!(totalPaidAmount > 0)) continue;
+
+                    const deletedItemSample = removedPayments.find(rp =>
                         getItemRedistributionKey(rp) === itemKey
                     );
-                    
-                    if (!deletedItemSample) continue;
-                    
-                    // Find all current items that can share payments with the deleted item
+                    if (!deletedItemSample) {
+                        this.addDeletedItemsCredit(totalPaidAmount, `صنف محذوف: ${itemKey}`);
+                        continue;
+                    }
+
+                    // الأصناف القادرة على استقبال الدفعة (نوع/سعر مطابق) وبها كمية متاحة
+                    const eligibleItems = [];
                     this.itemPayments.forEach(ip => {
                         if (canSharePayments(deletedItemSample, ip)) {
                             const availableQuantity = (ip.quantity || 0) - (ip.paidQuantity || 0);
                             if (availableQuantity > 0) {
-                                eligibleItems.push({
-                                    itemPayment: ip,
-                                    availableQuantity: availableQuantity
-                                });
+                                eligibleItems.push({ itemPayment: ip, availableQuantity });
                             }
                         }
                     });
-                    
+
                     if (eligibleItems.length === 0) {
-                        console.warn(`⚠️ [Pre-save] No eligible items found for redistribution: ${itemKey}`);
+                        this.addDeletedItemsCredit(totalPaidAmount, `صنف محذوف بلا بديل: ${deletedItemSample.itemName}`);
                         continue;
                     }
-                    
-                    // Calculate unit price from deleted item or eligible items
-                    let unitPrice = deletedItemSample.pricePerUnit || 0;
-                    if (unitPrice <= 0 && eligibleItems.length > 0) {
-                        unitPrice = eligibleItems[0].itemPayment.pricePerUnit || 0;
-                    }
-                    
-                    if (unitPrice <= 0) {
-                        console.warn(`⚠️ [Pre-save] Could not determine unit price for: ${itemKey}`);
-                        continue;
-                    }
-                    
-                    const totalQuantityToDistribute = Math.round(totalPaidAmount / unitPrice);
-                    let remainingQuantityToDistribute = totalQuantityToDistribute;
-                    
-                    // Distribute payments across eligible items
+
+                    let remainingAmount = round2(totalPaidAmount);
                     for (const eligible of eligibleItems) {
-                        if (remainingQuantityToDistribute <= 0) break;
-                        
-                        const quantityToAdd = Math.min(remainingQuantityToDistribute, eligible.availableQuantity);
-                        const amountToAdd = quantityToAdd * unitPrice;
-                        
+                        if (!(remainingAmount > 0)) break;
                         const ip = eligible.itemPayment;
+                        // صافي سعر الوحدة للهدف بعد خصم طلبه
+                        const netUnit = round2((ip.pricePerUnit || 0) * (1 - (orderRateMap.get(String(ip.orderId)) || 0)));
+                        if (!(netUnit > 0)) continue;
+                        const maxByAmount = Math.floor((remainingAmount + 0.005) / netUnit);
+                        const quantityToAdd = Math.min(eligible.availableQuantity, maxByAmount);
+                        if (quantityToAdd <= 0) continue;
+                        const amountToAdd = round2(quantityToAdd * netUnit);
+
                         ip.paidQuantity = (ip.paidQuantity || 0) + quantityToAdd;
-                        ip.paidAmount = (ip.paidAmount || 0) + amountToAdd;
+                        ip.paidAmount = round2((ip.paidAmount || 0) + amountToAdd);
                         ip.isPaid = ip.paidQuantity >= ip.quantity;
                         ip.paidAt = new Date();
-                        
-                        // Add to payment history with more details
-                        if (!ip.paymentHistory) {
-                            ip.paymentHistory = [];
+
+                        if (!ip.paymentHistory) ip.paymentHistory = [];
+                        const redistributionActor = this.updatedBy || this.createdBy || getAuditUserId() || ip.paidBy;
+                        if (redistributionActor) {
+                            const srcMethod = deletedItemSample.lastMethod;
+                            ip.paymentHistory.push({
+                                quantity: quantityToAdd,
+                                amount: amountToAdd,
+                                paidAt: new Date(),
+                                paidBy: redistributionActor,
+                                method: ['cash', 'card', 'transfer', 'e_wallet'].includes(srcMethod) ? srcMethod : 'cash',
+                                drawer: 'safe',
+                                type: 'redistribution',
+                            });
                         }
-                        ip.paymentHistory.push({
-                            quantity: quantityToAdd,
-                            amount: amountToAdd,
-                            paidAt: new Date(),
-                        method: 'adjustment',
-                        note: `Smart redistribution from deleted item: ${deletedItemSample.itemName}`,
-                        originalItemKey: itemKey,
-                        redistributionMethod: deletedItemSample.menuItemId ? 'menuItemId' : 'name_price'
-                        });
-                        
-                        remainingQuantityToDistribute -= quantityToAdd;
-                        
+
+                        remainingAmount = round2(remainingAmount - amountToAdd);
                     }
-                    
-                    if (remainingQuantityToDistribute > 0) {
-                        console.warn(`⚠️ [Pre-save] Could not redistribute ${remainingQuantityToDistribute} units for: ${itemKey}`);
+
+                    // المتبقي الذي لم يجد كمية كافية يتحول لرصيد
+                    if (remainingAmount > 0.005) {
+                        this.addDeletedItemsCredit(remainingAmount, `إعادة توزيع غير مكتملة: ${deletedItemSample.itemName}`);
                     }
                 }
 
-               
+
             } catch (error) {
                 console.error("Error cleaning itemPayments:", error);
             }
@@ -882,7 +939,7 @@ billSchema.pre("save", async function (next) {
 
 // Update isPaid and paidAmount based on paidQuantity
 billSchema.pre("save", function (next) {
-    // تحديث isPaid و paidAmount لكل صنف بناءً على paidQuantity
+    // تحديث isPaid و paidAmount لكل صنف بناءً على سجل الدفعات الفعلي (الصافي بعد الخصم)
     if (this.itemPayments && this.itemPayments.length > 0) {
         this.itemPayments.forEach((item) => {
             // التحقق من صحة البيانات أولاً
@@ -894,11 +951,16 @@ billSchema.pre("save", function (next) {
             if (paidQuantity > totalQuantity) {
                 console.warn(`⚠️ [Pre-save] Correcting paidQuantity for item ${item.itemName}: ${paidQuantity} -> ${totalQuantity}`);
                 item.paidQuantity = totalQuantity;
-                // إعادة حساب paidAmount بناءً على الكمية المصححة
-                item.paidAmount = totalQuantity * pricePerUnit;
-            } else {
-                // تحديث paidAmount بناءً على paidQuantity المصححة
-                item.paidAmount = (item.paidQuantity || 0) * pricePerUnit;
+            }
+
+            // المبلغ المحصّل فعلًا = مجموع مبالغ السجل عندما يغطي السجل كامل الكمية المدفوعة.
+            // غير ذلك (تسوية دفع كامل/إعادة توزيع) نحتفظ بقيمة المتحكم — لا نحسبها بالسعر الأصلي.
+            const hist = Array.isArray(item.paymentHistory) ? item.paymentHistory : [];
+            const histQty = hist.reduce((s, p) => s + (Number(p.quantity) || 0), 0);
+            if (hist.length > 0 && histQty === (item.paidQuantity || 0)) {
+                item.paidAmount = round2(hist.reduce((s, p) => s + (Number(p.amount) || 0), 0));
+            } else if (item.paidAmount === undefined || item.paidAmount === null || !Number.isFinite(Number(item.paidAmount))) {
+                item.paidAmount = round2((item.paidQuantity || 0) * pricePerUnit);
             }
 
             // تحديث isPaid بناءً على المقارنة بين paidQuantity و quantity
@@ -1098,29 +1160,31 @@ billSchema.methods.addPayment = function (
     reference = null,
     isPartial = false,
     discountPercentage = undefined,
-    drawer = "safe"
+    drawer = "safe",
+    options = {}
 ) {
     // Update discount percentage if provided
     if (discountPercentage !== undefined) {
-        this.discountPercentage = parseFloat(discountPercentage);
-        // Recalculate total with new discount (synchronous)
-        const subtotal = this.subtotal || 0;
-        const discount = (subtotal * this.discountPercentage) / 100;
+        this.discountPercentage = Math.min(100, Math.max(0, Number(discountPercentage) || 0));
+        // Recalculate total with new discount (synchronous, rounded policy)
+        const subtotal = normalizeMoney(this.subtotal);
+        const discount = percentAmount(subtotal, this.discountPercentage);
         this.discount = discount;
-        this.total = subtotal - discount + (this.tax || 0);
+        this.total = round2(Math.max(0, subtotal - discount + normalizeMoney(this.tax)));
     }
 
     // If this is not a partial payment, update the paid amount
     if (!isPartial) {
         // Add the payment to the payments array
         this.payments.push({
-            amount,
+            amount: normalizeMoney(amount),
             method,
             reference,
             user,
             timestamp: new Date(),
-            type: 'full', // تحديد نوع الدفع كامل
+            type: options.type || 'full',
             drawer: drawer || 'safe',
+            idempotencyKey: options.idempotencyKey || null,
         });
 
         // Don't update this.paid here - let calculateRemainingAmount handle it
@@ -1130,11 +1194,11 @@ billSchema.methods.addPayment = function (
     // Recalculate paid and remaining using the unified calculation method
     this.calculateRemainingAmount();
 
-    // Update status based on payment
-    if (this.paid >= this.total) {
+    // Update status based on payment (server-derived, rounded comparison)
+    if (coversAmount(this.paid, this.total) && this.paid > 0) {
         this.status = "paid";
         this.remaining = 0; // Ensure remaining is 0 if fully paid
-        this.paid = this.total; // Ensure we don't overpay
+        this.paid = normalizeMoney(this.total); // Ensure we don't overpay
     } else if (this.paid > 0) {
         this.status = "partial";
     } else {
@@ -1453,11 +1517,13 @@ billSchema.methods.cleanupItemPayments = async function() {
 
     const originalCount = this.itemPayments.length;
     const cleanedItems = [];
+    let orphanedPaidTotal = 0;
 
-    // إزالة itemPayments للأصناف المحذوفة وحفظ المحذوفة للـ logging
+    // إزالة itemPayments للأصناف المحذوفة — المال المقبوض يتحول لرصيد ولا يسقط
     this.itemPayments = this.itemPayments.filter(ip => {
         const isValid = validItemIds.has(ip.itemId);
         if (!isValid) {
+            orphanedPaidTotal += Number(ip.paidAmount) || 0;
             cleanedItems.push({
                 itemName: ip.itemName,
                 itemId: ip.itemId,
@@ -1467,6 +1533,10 @@ billSchema.methods.cleanupItemPayments = async function() {
         }
         return isValid;
     });
+
+    if (orphanedPaidTotal > 0.005) {
+        this.addDeletedItemsCredit(orphanedPaidTotal, 'تنظيف دفعات أصناف محذوفة');
+    }
 
     // Apply automatic fixes
     const fixResult = fixItemPayments(this);
@@ -1535,7 +1605,7 @@ billSchema.methods.calculateRemainingAmount = function () {
         });
     }
 
-    // 4. جمع جميع المدفوعات
+    // 4. جمع جميع المدفوعات + رصيد التقريب - المرتجعات
     let totalPaid = totalPaidFromItems + totalPaidFromSessions + totalPaidFromFullPayments;
     // سد العجز فقط: دفعات حقيقية كانت تُسقط تماماً (نجاح وهمي بلا أثر).
     // لا يتجاوز الإجمالي أبداً — فالمحوّلة مسبقاً (المغطاة بالأصناف) لا تتأثر.
@@ -1543,15 +1613,50 @@ billSchema.methods.calculateRemainingAmount = function () {
         totalPaid = Math.min(this.total, totalPaid + pendingFullPayments);
     }
 
-    // 5. تحديث المبلغ المدفوع والمتبقي
-    this.paid = totalPaid;
-    this.remaining = Math.max(0, this.total - totalPaid);
+    // 4.1 رصيد تقريب الكاشير (ليس نقدًا) يُحتسب ضمن المدفوع لتسوية الفاتورة.
+    totalPaid += normalizeMoney(this.roundingCredit || 0);
+
+    // 4.2 المرتجعات تُخصم من المدفوع (ولا تُحذف من السجل أبدًا).
+    const refundsTotal = (this.refunds || []).reduce(
+        (sum, refund) => sum + normalizeMoney(refund?.amount || 0),
+        0
+    );
+    totalPaid -= refundsTotal;
+
+    // 5. تحديث المبلغ المدفوع والمتبقي بسياسة التقريب الموحّدة (منزلتان).
+    const total = normalizeMoney(this.total);
+    const paid = round2(Math.min(total, Math.max(0, totalPaid)));
+    this.paid = paid;
+    this.remaining = round2(Math.max(0, total - paid));
 
     return this.remaining;
 };
 
+// رصيد من أصناف محذوفة/معدّلة: المال مقبوض فعلًا ولا يجوز إسقاطه من المدفوع.
+// يُسجّل في payments[] بنوع credit (تلتقطه calculateRemainingAmount) وتستبعده
+// التقارير/الوردية من النقد لأنه ليس دفعة جديدة — مجرد نقل نسبته لأصناف أخرى.
+billSchema.methods.addDeletedItemsCredit = function (amount, reason, userId = null) {
+    const amt = round2(Number(amount) || 0);
+    if (!(amt > 0.005)) return 0;
+    const actorId = userId || this.updatedBy || this.createdBy || getAuditUserId();
+    if (!actorId) {
+        Logger.warn(`[Bill ${this.billNumber || this._id}] تعذر تسجيل رصيد أصناف محذوفة (${amt}) — لا يوجد مستخدم فاعل`);
+        return 0;
+    }
+    if (!this.payments) this.payments = [];
+    this.payments.push({
+        amount: amt,
+        method: "adjustment",
+        drawer: "safe",
+        user: actorId,
+        type: "credit-from-deleted-items",
+        reference: reason || "رصيد من أصناف محذوفة",
+    });
+    return amt;
+};
+
 // Pay for specific items with quantities
-billSchema.methods.payForItems = function (items, paymentMethod, userId, drawer = "safe") {
+billSchema.methods.payForItems = function (items, paymentMethod, userId, drawer = "safe", idempotencyKey = null, orderRates = null) {
     // Validate input: items should be array of {itemId, quantity}
     if (!items || !Array.isArray(items) || items.length === 0) {
         throw new Error("يجب تحديد الأصناف والكميات المراد دفعها");
@@ -1608,14 +1713,17 @@ billSchema.methods.payForItems = function (items, paymentMethod, userId, drawer 
             );
         }
 
-        // Calculate payment amount for this quantity
-        const paymentAmount = quantity * (item.pricePerUnit || 0);
+        // Calculate payment amount for this quantity (صافي بعد خصم الطلب — نفس سياسة التحصيل المجمّع)
+        const orderRate = (orderRates && item.orderId)
+            ? (Number(orderRates.get(String(item.orderId))) || 0)
+            : 0;
+        const paymentAmount = round2(quantity * (item.pricePerUnit || 0) * (1 - orderRate));
 
         // Update paid quantity
         item.paidQuantity = (item.paidQuantity || 0) + quantity;
-        
+
         // Update paid amount (will also be updated by pre-save hook, but we do it here for immediate use)
-        item.paidAmount = item.paidQuantity * (item.pricePerUnit || 0);
+        item.paidAmount = round2((item.paidAmount || 0) + paymentAmount);
         
         // Update isPaid status
         item.isPaid = item.paidQuantity >= (item.quantity || 0);
@@ -1635,6 +1743,7 @@ billSchema.methods.payForItems = function (items, paymentMethod, userId, drawer 
             paidBy: userId,
             method: paymentMethod,
             drawer: drawer || "safe",
+            idempotencyKey: idempotencyKey || null,
         });
 
         // Add to paid items list for response
@@ -1655,6 +1764,7 @@ billSchema.methods.payForItems = function (items, paymentMethod, userId, drawer 
         paidBy: userId,
         type: "partial-items",
         drawer: drawer || "safe",
+        idempotencyKey: idempotencyKey || null,
         details: { paidItems, paidSessions: [] },
     });
 
@@ -1670,7 +1780,8 @@ billSchema.methods.paySessionPartial = function (
     amount,
     paymentMethod,
     userId,
-    drawer = "safe"
+    drawer = "safe",
+    idempotencyKey = null
 ) {
     if (!sessionId) {
         throw new Error("يجب تحديد الجلسة");
@@ -1701,6 +1812,7 @@ billSchema.methods.paySessionPartial = function (
         method: paymentMethod,
         paidAt: new Date(),
         drawer: drawer || "safe",
+        idempotencyKey: idempotencyKey || null,
     });
 
     sessionPayment.paidAmount += amount;
@@ -1713,6 +1825,7 @@ billSchema.methods.paySessionPartial = function (
         paidBy: userId,
         type: "partial-session",
         drawer: drawer || "safe",
+        idempotencyKey: idempotencyKey || null,
         details: {
             paidItems: [],
             paidSessions: [
@@ -1831,24 +1944,22 @@ billSchema.methods.calculateSubtotal = async function () {
         }
     }
 
-    this.subtotal = subtotal;
+    this.subtotal = round2(subtotal);
 
     // Calculate discount amount based on percentage if provided
     let discountAmount = 0;
     if (this.discountPercentage && this.discountPercentage > 0) {
-        discountAmount = Math.round(
-            (this.subtotal * this.discountPercentage) / 100
-        );
+        discountAmount = percentAmount(this.subtotal, this.discountPercentage);
         this.discount = discountAmount;
     } else {
-        discountAmount = this.discount || 0;
+        discountAmount = normalizeMoney(this.discount);
     }
 
     // Calculate total after discount and tax (ensure it doesn't go below 0)
-    this.total = Math.max(
+    this.total = round2(Math.max(
         0,
-        this.subtotal + (this.tax || 0) - discountAmount
-    );
+        this.subtotal + normalizeMoney(this.tax) - discountAmount
+    ));
 
     // If this is a new bill or being recalculated, set paid to 0 if not set
     if (this.isNew && this.paid === undefined) {

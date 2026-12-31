@@ -1,51 +1,27 @@
 /**
  * MTE mobile — تقليم أصول الأندرويد بعد كل `npm run sync`:
  *  1) ملفات الضغط المسبق (.gz/.br): مكررة/غير مستخدمة داخل APK (Duplicate resources).
- *  2) الحزم المهجورة: vite يسمي الملفات بـ hash جديد كل بناء، وcap sync ينسخ بلا
- *     تنظيف — فتتراكم نسخ قديمة (مثل index-*.js) تكبر الحزمة. نحذف كل ملف
- *     `assets/index-*` (وما يطابقه .gz/.br) غير المشار إليه في index.html الحالي.
+ *  2) الملفات المهجورة: المزامنة تنسخ بلا تنظيف، فيتراكم قديم بـ hash مختلف.
+ *     القاعدة الصحيحة: أي ملف في أصول الأندرويد غير موجود في dist الحالية
+ *     (بنفس المسار النسبي) يُحذف — هذا يبقي الـ chunks الكسولة (محملة ديناميكيًا)
+ *     لأنها موجودة في dist، ويحذف النسخ القديمة فقط.
+ *     (درس مستفاد: الحذف حسب المرجع في index.html كسر الماسح — ملفه كسول.)
  */
 const fs = require("fs");
 const path = require("path");
 
-const publicDir = path.join(__dirname, "..", "android", "app", "src", "main", "assets", "public");
+const mobileDir = path.resolve(__dirname, "..");
+const distDir = path.join(mobileDir, "..", "dist");
+const publicDir = path.join(mobileDir, "android", "app", "src", "main", "assets", "public");
 
 let removed = 0;
 let kept = 0;
 
-function walk(dir) {
+function walk(dir, fn) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) { walk(p); continue; }
-    if (p.endsWith(".gz") || p.endsWith(".br")) {
-      fs.unlinkSync(p);
-      removed++;
-    } else {
-      kept++;
-    }
-  }
-}
-
-function pruneStaleBundles() {
-  try {
-    const htmlPath = path.join(publicDir, "index.html");
-    const assetsDir = path.join(publicDir, "assets");
-    if (!fs.existsSync(htmlPath) || !fs.existsSync(assetsDir)) return;
-    const html = fs.readFileSync(htmlPath, "utf8");
-    for (const e of fs.readdirSync(assetsDir)) {
-      // حزم الدخول المهجورة فقط (index-HASH.js) — لا نمس الشرائح المقسمة الأخرى
-      if (!/^index-[A-Za-z0-9_-]+\.js$/.test(e)) continue;
-      if (html.includes(`/assets/${e}`) || html.includes(`assets/${e}`)) continue;
-      for (const suffix of ["", ".gz", ".br"]) {
-        const p = path.join(assetsDir, e + suffix);
-        if (fs.existsSync(p)) {
-          fs.unlinkSync(p);
-          removed++;
-        }
-      }
-    }
-  } catch (err) {
-    console.log(`[prune-assets] stale skip: ${err.message}`);
+    if (e.isDirectory()) { walk(p, fn); continue; }
+    fn(p);
   }
 }
 
@@ -53,6 +29,34 @@ if (!fs.existsSync(publicDir)) {
   console.log("[prune-assets] public/ غير موجود — نفذ cap sync أولاً");
   process.exit(0);
 }
-walk(publicDir);
-pruneStaleBundles();
+
+// 1) الضغط المسبق
+walk(publicDir, (p) => {
+  if (p.endsWith(".gz") || p.endsWith(".br")) {
+    fs.unlinkSync(p);
+    removed++;
+  } else {
+    kept++;
+  }
+});
+
+// 2) المهجور = غير موجود في dist الحالية (حماية شرطية إن غابت dist)
+if (fs.existsSync(distDir)) {
+  walk(publicDir, (p) => {
+    const rel = path.relative(publicDir, p);
+    const mirror = path.join(distDir, rel);
+    if (!fs.existsSync(mirror)) {
+      try {
+        fs.unlinkSync(p);
+        removed++;
+        kept--;
+      } catch (err) {
+        console.log(`[prune-assets] skip ${rel}: ${err.message}`);
+      }
+    }
+  });
+} else {
+  console.log("[prune-assets] dist/ غائبة — تُخطي تنظيف المهجور (حماية من مسح كل شيء)");
+}
+
 console.log(`[prune-assets] removed=${removed} kept=${kept}`);

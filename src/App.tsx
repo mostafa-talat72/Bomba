@@ -6,6 +6,7 @@ import arEG from 'antd/locale/ar_EG';
 import enUS from 'antd/locale/en_US';
 import frFR from 'antd/locale/fr_FR';
 import { AppProvider, useApp } from './context/AppContext';
+import { hasExitBlockers } from './utils/occupiedTablesHelper';
 import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { OrganizationProvider } from './context/OrganizationContext';
@@ -18,8 +19,11 @@ import ToastManager from './components/ToastManager';
 import CallDeliveryWatcher from './mobile/CallDeliveryWatcher';
 import NetworkBridge from './mobile/NetworkBridge';
 import WebViewGuard from './mobile/WebViewGuard';
+import DesktopExitFlow from './components/DesktopExitFlow';
 import { MobilePairingGate } from './mobile/PairingScreen';
 import ErrorBoundary from './components/ErrorBoundary';
+import DigitLocalizer from './components/DigitLocalizer';
+import AppUpdateBanner from './components/AppUpdateBanner';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import EmailActions from './pages/EmailActions';
@@ -157,7 +161,7 @@ const ExitGuard = () => {
       return tables.some((table: any) => String(table._id || table.id) === String(tableId));
     });
 
-    return tableIdsWithActiveStatus.size > 0 || hasOpenBill || hasActiveSession;
+    return tableIdsWithActiveStatus.size > 0 || hasOpenBill || hasActiveSession || hasExitBlockers(tables, bills);
   }, [user, tables, bills, sessions]);
 
   React.useEffect(() => {
@@ -167,12 +171,14 @@ const ExitGuard = () => {
 
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       let logoutInProgress = false;
+      let desktopQuitting = false;
       try {
         logoutInProgress = sessionStorage.getItem('bombaLogoutInProgress') === 'true';
+        desktopQuitting = sessionStorage.getItem('bombaDesktopQuitting') === 'true';
       } catch {
         // Continue with the in-memory guard when session storage is unavailable.
       }
-      if (!user || !hasOccupiedTables || logoutInProgress) return;
+      if (!user || !hasOccupiedTables || logoutInProgress || desktopQuitting) return;
       event.preventDefault();
       event.returnValue = 'توجد طاولات مشغولة، هل تريد الخروج؟';
       return 'توجد طاولات مشغولة، هل تريد الخروج؟';
@@ -180,12 +186,14 @@ const ExitGuard = () => {
 
     const handlePageHide = (event: PageTransitionEvent) => {
       let logoutInProgress = false;
+      let desktopQuitting = false;
       try {
         logoutInProgress = sessionStorage.getItem('bombaLogoutInProgress') === 'true';
+        desktopQuitting = sessionStorage.getItem('bombaDesktopQuitting') === 'true';
       } catch {
         // Continue with the in-memory guard when session storage is unavailable.
       }
-      if (!user || !hasOccupiedTables || logoutInProgress) return;
+      if (!user || !hasOccupiedTables || logoutInProgress || desktopQuitting) return;
       event.preventDefault();
       (event as any).returnValue = 'توجد طاولات مشغولة، هل تريد الخروج؟';
     };
@@ -292,11 +300,14 @@ const App = () => {
               <OrganizationProvider>
                 <TablesHeaderProvider>
                 <ToastManager>
+                  <DigitLocalizer />
                   <CashDrawerShortcut />
                   <ExitGuard />
                   <CallDeliveryWatcher />
                   <NetworkBridge />
                   <WebViewGuard />
+                  <DesktopExitFlow />
+                  <AppUpdateBanner />
                   <MobilePairingGate>
                   <div className="min-h-screen bg-gray-50 dark:bg-gray-900 font-cairo container-responsive">
                     <RouteHandler />

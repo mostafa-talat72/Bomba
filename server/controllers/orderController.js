@@ -17,6 +17,8 @@ import { getInstanceId } from "../utils/instanceId.js";
 import { actorFromReq } from "../utils/actorInfo.js";
 import { writeToAtlas } from "../utils/atlasWrite.js";
 import { sameId } from "../utils/idUtils.js";
+import { round2 } from "../utils/money.js";
+import { recordLedgerEntry } from "../services/paymentLedgerService.js";
 import {
     convertQuantity,
     calculateTotalInventoryNeeded,
@@ -2138,316 +2140,32 @@ export const updateOrder = async (req, res) => {
             }
         }
 
-        // Clean up invalid itemPayments and recalculate payments for this order's bill (if exists)
-        if (order.bill) {
-            setImmediate(async () => {
-                try {
-                    const Bill = (await import('../models/Bill.js')).default;
-                    const billDoc = await Bill.findById(order.bill);
-                    if (billDoc) {
-                        Logger.info(`🔄 [updateOrder] Recalculating payments for bill ${billDoc.billNumber} after order update`);
-                        
-                        // Populate orders to get current items
-                        await billDoc.populate('orders');
-                        
-                        if (billDoc.itemPayments && billDoc.itemPayments.length > 0) {
-                            // Get all valid itemIds from current orders
-                            const validItemIds = new Set();
-                            const currentOrderItems = new Map(); // Map itemId -> item details
-                            const itemsByType = new Map(); // Map itemKey -> array of itemIds
-                            
-                            billDoc.orders.forEach(orderDoc => {
-                                if (orderDoc.items && Array.isArray(orderDoc.items)) {
-                                    orderDoc.items.forEach((item, index) => {
-                                        const itemId = `${orderDoc._id}-${index}`;
-                                        validItemIds.add(itemId);
-                                        
-                                        const itemDetails = {
-                                            name: item.name,
-                                            price: item.price,
-                                            quantity: item.quantity,
-                                            orderId: orderDoc._id
-                                        };
-                                        currentOrderItems.set(itemId, itemDetails);
-                                        
-                                        // Group items by type (name + price)
-                                        const itemKey = `${item.name}|${item.price}`;
-                                        if (!itemsByType.has(itemKey)) {
-                                            itemsByType.set(itemKey, []);
-                                        }
-                                        itemsByType.get(itemKey).push(itemId);
-                                    });
-                                }
-                            });
-
-                            // Track removed payments and payments to redistribute
-                            const removedPayments = [];
-                            const adjustedPayments = [];
-                            const paymentsToRedistribute = new Map(); // Map itemKey -> total paid amount
-                            let totalRemovedAmount = 0;
-                            let totalAdjustedAmount = 0;
-
-                            // Track existing itemPayment IDs before filtering
-                            const existingItemPaymentIds = new Set(billDoc.itemPayments.map(ip => ip.itemId));
-                            
-                            // Filter out invalid itemPayments and adjust quantities for modified items
-                            billDoc.itemPayments = billDoc.itemPayments.filter(payment => {
-                                if (!validItemIds.has(payment.itemId)) {
-                                    // Item was deleted - collect payment for redistribution
-                                    // Use menuItem ID if available, fallback to name|price for backward compatibility
-                                    const itemKey = payment.menuItemId ? payment.menuItemId.toString() : `${payment.itemName}|${payment.pricePerUnit}`;
-                                    const paidAmount = payment.paidAmount || 0;
-                                    
-                                    if (paidAmount > 0) {
-                                        if (!paymentsToRedistribute.has(itemKey)) {
-                                            paymentsToRedistribute.set(itemKey, 0);
-                                        }
-                                        paymentsToRedistribute.set(itemKey, paymentsToRedistribute.get(itemKey) + paidAmount);
-                                    }
-                                    
-                                    removedPayments.push({
-                                        itemName: payment.itemName,
-                                        itemId: payment.itemId,
-                                        paidAmount: paidAmount,
-                                        paidQuantity: payment.paidQuantity || 0
-                                    });
-                                    totalRemovedAmount += paidAmount;
-                                    Logger.info(`🗑️ [updateOrder] Collecting payment from deleted item: ${payment.itemName} (${payment.itemId}), amount: ${paidAmount}`);
-                                    return false; // Remove this payment
-                                }
-
-                                // Item still exists - check if quantity or price changed
-                                const currentItem = currentOrderItems.get(payment.itemId);
-                                if (currentItem) {
-                                    const oldPaidAmount = payment.paidAmount || 0;
-                                    const oldPaidQuantity = payment.paidQuantity || 0;
-                                    let hasChanges = false;
-                                    
-                                    // Update item details if they changed
-                                    if (currentItem.name !== payment.itemName || 
-                                        currentItem.price !== payment.pricePerUnit || 
-                                        currentItem.quantity !== payment.quantity) {
-                                        
-                                        payment.itemName = currentItem.name;
-                                        payment.pricePerUnit = currentItem.price;
-                                        payment.quantity = currentItem.quantity;
-                                        payment.totalPrice = currentItem.price * currentItem.quantity;
-                                        hasChanges = true;
-                                    }
-                                    
-                                    // Adjust paid quantity if it exceeds new total quantity
-                                    if (payment.paidQuantity > currentItem.quantity) {
-                                        payment.paidQuantity = currentItem.quantity;
-                                        payment.paidAmount = currentItem.price * currentItem.quantity;
-                                        payment.isPaid = true;
-                                        
-                                        const adjustedAmount = oldPaidAmount - payment.paidAmount;
-                                        totalAdjustedAmount += adjustedAmount;
-                                        
-                                        adjustedPayments.push({
-                                            itemName: payment.itemName,
-                                            itemId: payment.itemId,
-                                            oldQuantity: oldPaidQuantity,
-                                            newQuantity: payment.paidQuantity,
-                                            adjustedAmount: adjustedAmount
-                                        });
-                                        
-                                        Logger.info(`📉 [updateOrder] Adjusted payment for modified item: ${payment.itemName} (${payment.itemId})`, {
-                                            oldPaidQuantity: oldPaidQuantity,
-                                            newPaidQuantity: payment.paidQuantity,
-                                            oldPaidAmount: oldPaidAmount,
-                                            newPaidAmount: payment.paidAmount,
-                                            adjustedAmount: adjustedAmount
-                                        });
-                                    } else if (hasChanges) {
-                                        // Recalculate paid amount based on current price
-                                        payment.paidAmount = payment.paidQuantity * currentItem.price;
-                                        payment.isPaid = payment.paidQuantity >= payment.quantity;
-                                    }
-                                }
-                                
-                                return true; // Keep this payment
-                            });
-
-                            // Add itemPayments for new items that don't have payments yet
-                            const newItemsAdded = [];
-                            for (const [itemId, itemDetails] of currentOrderItems) {
-                                if (!existingItemPaymentIds.has(itemId)) {
-                                    // This is a new item - create itemPayment for it
-                                    const MenuItem = (await import('../models/MenuItem.js')).default;
-                                    let menuItemId = null;
-                                    
-                                    // Try to find menuItem by name to get the ID
-                                    const menuItem = await MenuItem.findOne({
-                                        name: itemDetails.name,
-                                        organization: billDoc.organization
-                                    }).select('_id');
-                                    
-                                    if (menuItem) {
-                                        menuItemId = menuItem._id;
-                                    }
-                                    
-                                    billDoc.itemPayments.push({
-                                        orderId: itemDetails.orderId,
-                                        itemId: itemId,
-                                        menuItemId: menuItemId,
-                                        itemName: itemDetails.name,
-                                        quantity: itemDetails.quantity,
-                                        paidQuantity: 0,
-                                        pricePerUnit: itemDetails.price,
-                                        totalPrice: itemDetails.price * itemDetails.quantity,
-                                        paidAmount: 0,
-                                        isPaid: false,
-                                        addons: [],
-                                        paymentHistory: []
-                                    });
-                                    
-                                    newItemsAdded.push({
-                                        itemName: itemDetails.name,
-                                        itemId: itemId,
-                                        quantity: itemDetails.quantity,
-                                        price: itemDetails.price
-                                    });
-                                    
-                                    Logger.info(`➕ [updateOrder] Created itemPayment for new item: ${itemDetails.name} (${itemId}), quantity: ${itemDetails.quantity}, price: ${itemDetails.price}`);
-                                }
-                            }
-
-                            // Redistribute payments to remaining items of the same type
-                            const unredistributedAmounts = new Map(); // Track amounts that couldn't be redistributed
-                            
-                            for (const [itemKey, totalPaidAmount] of paymentsToRedistribute) {
-                                if (totalPaidAmount <= 0) continue;
-                                
-                                const remainingItemIds = itemsByType.get(itemKey) || [];
-                                if (remainingItemIds.length === 0) {
-                                    // No items of this type remain - track unredistributed amount
-                                    unredistributedAmounts.set(itemKey, totalPaidAmount);
-                                    Logger.warn(`⚠️ [updateOrder] No remaining items of type ${itemKey} to redistribute ${totalPaidAmount} EGP`);
-                                    continue;
-                                }
-                                
-                                Logger.info(`🔄 [updateOrder] Redistributing ${totalPaidAmount} EGP for item type: ${itemKey} to ${remainingItemIds.length} remaining items`);
-                                
-                                // Calculate how much to distribute per unit
-                                const [itemName, priceStr] = itemKey.split('|');
-                                const unitPrice = parseFloat(priceStr);
-                                const totalQuantityPaid = Math.round(totalPaidAmount / unitPrice);
-                                
-                                let remainingQuantityToDistribute = totalQuantityPaid;
-                                
-                                // Distribute payments to remaining items
-                                for (const itemId of remainingItemIds) {
-                                    if (remainingQuantityToDistribute <= 0) break;
-                                    
-                                    const existingPayment = billDoc.itemPayments.find(ip => ip.itemId === itemId);
-                                    if (!existingPayment) continue;
-                                    
-                                    const availableQuantity = existingPayment.quantity - (existingPayment.paidQuantity || 0);
-                                    if (availableQuantity <= 0) continue;
-                                    
-                                    const quantityToAdd = Math.min(remainingQuantityToDistribute, availableQuantity);
-                                    const amountToAdd = quantityToAdd * unitPrice;
-                                    
-                                    existingPayment.paidQuantity = (existingPayment.paidQuantity || 0) + quantityToAdd;
-                                    existingPayment.paidAmount = (existingPayment.paidAmount || 0) + amountToAdd;
-                                    existingPayment.isPaid = existingPayment.paidQuantity >= existingPayment.quantity;
-                                    existingPayment.paidAt = new Date();
-                                    
-                                    // Add to payment history
-                                    if (!existingPayment.paymentHistory) {
-                                        existingPayment.paymentHistory = [];
-                                    }
-                                    existingPayment.paymentHistory.push({
-                                        quantity: quantityToAdd,
-                                        amount: amountToAdd,
-                                        paidAt: new Date(),
-                                        method: 'redistribution',
-                                        note: 'Redistributed from deleted items'
-                                    });
-                                    
-                                    remainingQuantityToDistribute -= quantityToAdd;
-                                    
-                                    Logger.info(`✅ [updateOrder] Redistributed ${quantityToAdd} units (${amountToAdd} EGP) to item: ${existingPayment.itemName} (${itemId})`);
-                                }
-                                
-                                if (remainingQuantityToDistribute > 0) {
-                                    const unredistributedAmount = remainingQuantityToDistribute * unitPrice;
-                                    unredistributedAmounts.set(itemKey, unredistributedAmount);
-                                    Logger.warn(`⚠️ [updateOrder] Could not redistribute ${remainingQuantityToDistribute} units (${unredistributedAmount} EGP) for item type: ${itemKey}`);
-                                }
-                            }
-
-                            // Add unredistributed amounts as credit in payments array
-                            if (unredistributedAmounts.size > 0) {
-                                let totalUnredistributed = 0;
-                                const itemsList = [];
-                                
-                                for (const [itemKey, amount] of unredistributedAmounts) {
-                                    totalUnredistributed += amount;
-                                    const [itemName] = itemKey.split('|');
-                                    itemsList.push(itemName);
-                                }
-                                
-                                if (totalUnredistributed > 0) {
-                                    // Add as a credit payment that can be used later
-                                    billDoc.payments.push({
-                                        amount: totalUnredistributed,
-                                        method: 'credit',
-                                        type: 'credit-from-deleted-items',
-                                        paidBy: null,
-                                        paidAt: new Date(),
-                                        reference: `Credit from deleted items: ${itemsList.join(', ')}`,
-                                        note: `Unredistributed payment from deleted items after order update`
-                                    });
-                                    
-                                    Logger.info(`💳 [updateOrder] Added ${totalUnredistributed} EGP as credit from unredistributed payments for deleted items: ${itemsList.join(', ')}`);
-                                }
-                            }
-
-                            // Log summary of changes
-                            if (removedPayments.length > 0 || adjustedPayments.length > 0 || newItemsAdded.length > 0 || unredistributedAmounts.size > 0) {
-                                Logger.info(`💰 [updateOrder] Payment adjustments summary for bill ${billDoc.billNumber}:`, {
-                                    removedPayments: removedPayments.length,
-                                    adjustedPayments: adjustedPayments.length,
-                                    newItemsAdded: newItemsAdded.length,
-                                    unredistributedCredits: unredistributedAmounts.size,
-                                    totalRemovedAmount,
-                                    totalAdjustedAmount,
-                                    redistributedTypes: paymentsToRedistribute.size,
-                                    netAdjustment: totalRemovedAmount + totalAdjustedAmount
-                                });
-                            }
-                        }
-
-                        // Recalculate bill totals and save
-                        await billDoc.calculateSubtotal();
-                        await billDoc.save();
-                        
-                        Logger.info(`✅ [updateOrder] Bill ${billDoc.billNumber} payments recalculated successfully`);
-                    }
-                } catch (cleanupError) {
-                    Logger.error('Error recalculating bill payments after order update:', cleanupError);
-                }
-            });
-        }
+        // إعادة توزيع دفعات الفاتورة بعد تعديل الطلب تتم في إعادة الحساب المزامنة أدناه
+        // (داخل قفل الفاتورة + hook النموذج) — مصدر واحد للحقيقة بدل كتلة خلفية مكررة.
         // Populate only essential fields for response
         const updatedOrder = await Order.findById(order._id)
             .populate("table", "number name")
             .populate("organization", "name")
             .lean();
 
-        // Recalculate bill totals SYNCHRONOUSLY before emit+response (single-roundtrip for actor)
+        // إعادة حساب الفاتورة مزامنًا قبل الاستجابة — داخل قفل الفاتورة، ومع تشغيل
+        // hook إعادة التوزيع (markModified('orders')) ليتولى الأصناف المحذوفة/المعدّلة
+        // والرصيد بدل الكتلة الخلفية المكررة التي كانت تفشل بصمت.
         let updatedBillForEmit = null;
         if (order.bill) {
             try {
+                const { withKeyLock } = await import('../utils/asyncLock.js');
                 const BillModelSync = (await import("../models/Bill.js")).default;
-                const rbDoc = await BillModelSync.findById(order.bill);
-                if (rbDoc) {
+                await withKeyLock(`bill:${String(order.bill)}`, async () => {
+                    const rbDoc = await BillModelSync.findById(order.bill);
+                    if (!rbDoc) return;
+                    await rbDoc.populate('orders');
+                    rbDoc.updatedBy = req.user._id;
+                    rbDoc.markModified('orders');
                     await rbDoc.calculateSubtotal();
                     await rbDoc.save();
                     updatedBillForEmit = rbDoc.toObject ? rbDoc.toObject() : rbDoc;
-                }
+                });
             } catch (recalcErr) { Logger.error('Error updating bill totals:', recalcErr); }
         }
 
@@ -2588,19 +2306,54 @@ export const deleteOrder = async (req, res) => {
                     const orderItemPayments = billDoc.itemPayments.filter(
                         ip => sameId(ip.orderId, orderIdStr) && ip.paidAmount > 0
                     );
-                    
+
                     if (orderItemPayments.length > 0) {
                         // حساب المبلغ المدفوع للطلب
-                        refundedAmount = orderItemPayments.reduce((sum, ip) => sum + ip.paidAmount, 0);
-                        
-                        // إزالة الدفعات الجزئية لهذا الطلب
+                        refundedAmount = round2(orderItemPayments.reduce((sum, ip) => sum + (Number(ip.paidAmount) || 0), 0));
+
+                        // إزالة دفعات الطلب يدويًا (حتى لا يعيد الـhook توزيعها على أصناف أخرى)
                         billDoc.itemPayments = billDoc.itemPayments.filter(
-                            ip => ip.orderId.toString() !== orderIdStr
+                            ip => !sameId(ip.orderId, orderIdStr)
                         );
-                        
-                        // تحديث المبلغ المدفوع في الفاتورة (استرداد المبلغ)
-                        billDoc.paid = Math.max(0, billDoc.paid - refundedAmount);
-                        
+
+                        if (refundedAmount > 0.005) {
+                            // قيد مزدوج متوازن: رصيد يحفظ مدفوع الفاتورة + مرتجع يسجل خروج المال.
+                            // بلا الرصيد كان المرتجع سيأكل من دفعات الأصناف المتبقية.
+                            billDoc.updatedBy = req.user._id;
+                            billDoc.addDeletedItemsCredit(refundedAmount, `حذف الطلب ${order.orderNumber}`);
+                            const lastMethod = orderItemPayments
+                                .map(ip => (ip.paymentHistory || []).slice(-1)[0]?.method)
+                                .find(m => ['cash', 'card', 'transfer', 'e_wallet'].includes(m)) || 'cash';
+                            if (!billDoc.refunds) billDoc.refunds = [];
+                            billDoc.refunds.push({
+                                amount: refundedAmount,
+                                method: lastMethod,
+                                drawer: 'safe',
+                                reason: `استرداد عند حذف الطلب ${order.orderNumber}`,
+                                user: req.user._id,
+                                idempotencyKey: `order-delete-refund-${orderIdStr}`,
+                            });
+                            const paidBeforeDelete = Number(billDoc.paid) || 0;
+                            await recordLedgerEntry({
+                                organization: getOrganizationId(req.user),
+                                bill: billDoc._id,
+                                billNumber: billDoc.billNumber || null,
+                                order: order._id,
+                                kind: 'refund',
+                                source: 'order-delete',
+                                amount: refundedAmount,
+                                method: lastMethod,
+                                drawer: 'safe',
+                                user: req.user._id,
+                                userName: req.user.name || null,
+                                deviceId: req.headers?.['x-instance-id'] || null,
+                                paidBefore: paidBeforeDelete,
+                                paidAfter: Math.max(0, round2(paidBeforeDelete - refundedAmount)),
+                                reason: `حذف الطلب ${order.orderNumber}`,
+                                idempotencyKey: `order-delete-refund-${orderIdStr}`,
+                            });
+                        }
+
                         Logger.info(`✓ تم استرداد ${refundedAmount} ج.م من الدفعات الجزئية للطلب ${order.orderNumber}`);
                     }
                 }

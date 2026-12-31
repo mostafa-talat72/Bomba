@@ -11,8 +11,8 @@ import Logger from "../middleware/logger.js";
  *   ظلت الفاتورة مسددة بالكامل (paid + remaining صفر) — وإلا يُتخطى.
  * - لا يمس الفواتير غير المدفوعة ولا السجلات الفريدة.
  */
-export async function healDuplicatePayments() {
-    const res = { checked: 0, fixed: 0, removed: 0, skipped: [], errors: 0 };
+export async function healDuplicatePayments({ dryRun = false } = {}) {
+    const res = { checked: 0, fixed: 0, wouldFix: 0, removed: 0, skipped: [], errors: 0, dryRun };
     try {
         const Bill = mongoose.model("Bill");
 
@@ -67,6 +67,14 @@ export async function healDuplicatePayments() {
                     bill.calculateRemainingAmount();
                 }
                 if ((bill.remaining || 0) <= 0.01 && (bill.paid || 0) > 0) {
+                    if (dryRun) {
+                        res.wouldFix++;
+                        res.removed += removedHere;
+                        Logger.info(
+                            `[PaymentHeal] ${bill.billNumber || bid}: would remove ${removedHere} duplicate payment(s)`
+                        );
+                        continue;
+                    }
                     bill.status = "paid";
                     await bill.save();
                     res.fixed++;

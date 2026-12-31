@@ -2505,6 +2505,13 @@ await updatedBill.populate([
                         category: "session",
                         title: "فك ربط جلسة من طاولة",
                         message: `تم فك ربط جلسة ${session.deviceName} من الطاولة ${tableNumber}`,
+                        metadata: {
+                            translations: {
+                                ar: { title: "فك ربط جلسة من طاولة", message: `تم فك ربط جلسة ${session.deviceName} من الطاولة ${tableNumber}` },
+                                en: { title: "Session unlinked from table", message: `Session ${session.deviceName} was unlinked from table ${tableNumber}` },
+                                fr: { title: "Session dissociée de la table", message: `La session ${session.deviceName} a été dissociée de la table ${tableNumber}` },
+                            },
+                        },
                         createdBy: req.user._id,
                     }, req.user);
                 }
@@ -2951,6 +2958,13 @@ await updatedBill.populate([
                         category: "session",
                         title: "ربط جلسة بطاولة",
                         message: `تم ربط جلسة ${session.deviceName} بالطاولة ${table.number}`,
+                        metadata: {
+                            translations: {
+                                ar: { title: "ربط جلسة بطاولة", message: `تم ربط جلسة ${session.deviceName} بالطاولة ${table.number}` },
+                                en: { title: "Session linked to table", message: `Session ${session.deviceName} was linked to table ${table.number}` },
+                                fr: { title: "Session associée à une table", message: `La session ${session.deviceName} a été associée à la table ${table.number}` },
+                            },
+                        },
                         createdBy: req.user._id,
                     }, req.user);
                 }
@@ -3656,6 +3670,13 @@ await updatedBill.populate([
                         category: "session",
                         title: "تغيير طاولة الجلسة",
                         message: `تم نقل جلسة ${session.deviceName} من طاولة ${oldTableNumber} إلى طاولة ${newTable.number}`,
+                        metadata: {
+                            translations: {
+                                ar: { title: "تغيير طاولة الجلسة", message: `تم نقل جلسة ${session.deviceName} من طاولة ${oldTableNumber} إلى طاولة ${newTable.number}` },
+                                en: { title: "Session table changed", message: `Session ${session.deviceName} was moved from table ${oldTableNumber} to table ${newTable.number}` },
+                                fr: { title: "Changement de table de la session", message: `La session ${session.deviceName} a été déplacée de la table ${oldTableNumber} à la table ${newTable.number}` },
+                            },
+                        },
                         createdBy: req.user._id,
                     }, req.user);
                 }
@@ -3960,6 +3981,13 @@ await updatedBill.populate([
                         category: "session",
                         title: "تعديل وقت بدء الجلسة",
                         message: `تم تعديل وقت بدء جلسة ${session.deviceName} من ${oldStartTime.toLocaleString(userLocale)} إلى ${newStartTime.toLocaleString(userLocale)}`,
+                        metadata: {
+                            translations: {
+                                ar: { title: "تعديل وقت بدء الجلسة", message: `تم تعديل وقت بدء جلسة ${session.deviceName} من ${oldStartTime.toLocaleString(userLocale)} إلى ${newStartTime.toLocaleString(userLocale)}` },
+                                en: { title: "Session start time updated", message: `Start time of session ${session.deviceName} changed from ${oldStartTime.toLocaleString(userLocale)} to ${newStartTime.toLocaleString(userLocale)}` },
+                                fr: { title: "Heure de début de la session modifiée", message: `L'heure de début de la session ${session.deviceName} a été modifiée de ${oldStartTime.toLocaleString(userLocale)} à ${newStartTime.toLocaleString(userLocale)}` },
+                            },
+                        },
                         createdBy: req.user._id,
                     }, req.user);
                 }
@@ -4161,6 +4189,13 @@ await updatedBill.populate([
                         category: "session",
                         title: "تعديل أوقات الجلسة",
                         message: `تم تعديل أوقات جلسة ${session.deviceName}`,
+                        metadata: {
+                            translations: {
+                                ar: { title: "تعديل أوقات الجلسة", message: `تم تعديل أوقات جلسة ${session.deviceName}` },
+                                en: { title: "Session times updated", message: `Times of session ${session.deviceName} were updated` },
+                                fr: { title: "Horaires de la session modifiés", message: `Les horaires de la session ${session.deviceName} ont été modifiés` },
+                            },
+                        },
                         organization: getOrganizationId(req.user),
                         createdBy: req.user._id,
                     }, req.user);

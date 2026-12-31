@@ -5,6 +5,27 @@
  * NOTE: This file expects environment variables to be loaded BEFORE import.
  * Make sure dotenv.config() is called at the top of server.js before any imports.
  */
+
+/**
+ * Collections that belong to THIS device only and must never travel to Atlas
+ * or to LAN peers. `emailoutboxes` is a local delivery job queue: copying it
+ * would make another device re-send the same report (duplicate emails).
+ * These are always merged in, even if the operator edits the env list, and
+ * cannot be removed through the sync settings UI.
+ */
+export const INTERNAL_COLLECTIONS = ["emailoutboxes"];
+
+function parseCollectionList(raw) {
+    return (raw || "")
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean);
+}
+
+function withInternalCollections(list) {
+    return [...new Set([...INTERNAL_COLLECTIONS, ...list])];
+}
+
 const syncConfig = {
     // Enable/disable sync system
     enabled: process.env.SYNC_ENABLED === "true",
@@ -27,9 +48,9 @@ const syncConfig = {
     queuePersistencePath: process.env.SYNC_QUEUE_PATH || "./data/sync-queue.json",
 
     // Collection filtering
-    excludedCollections: (process.env.SYNC_EXCLUDED_COLLECTIONS || "")
-        .split(",")
-        .filter(Boolean),
+    excludedCollections: withInternalCollections(
+        parseCollectionList(process.env.SYNC_EXCLUDED_COLLECTIONS)
+    ),
 
     // Batch processing
     batchSize: parseInt(process.env.SYNC_BATCH_SIZE) || 100,
@@ -71,9 +92,9 @@ const syncConfig = {
         },
 
         // Collections excluded from bidirectional sync (one-way only: Local → Atlas)
-        excludedCollections: (process.env.BIDIRECTIONAL_EXCLUDED_COLLECTIONS || "")
-            .split(",")
-            .filter(Boolean),
+        excludedCollections: withInternalCollections(
+            parseCollectionList(process.env.BIDIRECTIONAL_EXCLUDED_COLLECTIONS)
+        ),
 
         // Conflict resolution strategy
         conflictResolution: {
@@ -165,6 +186,7 @@ export function validateSyncConfig() {
                 // Warn if excluded collections are also in general excluded collections
                 const generalExcluded = new Set(syncConfig.excludedCollections);
                 syncConfig.bidirectionalSync.excludedCollections.forEach(coll => {
+                    if (INTERNAL_COLLECTIONS.includes(coll)) return; // local-only by design
                     if (generalExcluded.has(coll)) {
                         warnings.push(
                             `Collection "${coll}" is excluded from both one-way and bidirectional sync. ` +
@@ -236,11 +258,11 @@ export function updateExcludedCollections(collections, bidirectional = false) {
             }
         }
 
-        // Update the appropriate exclusion list
+        // Update the appropriate exclusion list (internal collections always stay)
         if (bidirectional) {
-            syncConfig.bidirectionalSync.excludedCollections = collections;
+            syncConfig.bidirectionalSync.excludedCollections = withInternalCollections(collections);
         } else {
-            syncConfig.excludedCollections = collections;
+            syncConfig.excludedCollections = withInternalCollections(collections);
         }
 
         // Validate the new configuration
@@ -265,6 +287,20 @@ export function updateExcludedCollections(collections, bidirectional = false) {
             message: `Error updating excluded collections: ${error.message}`
         };
     }
+}
+
+/**
+ * Check whether a collection must never be copied to Atlas or LAN peers.
+ * @param {string} collectionName
+ * @param {{bidirectional?: boolean}} [options]
+ * @returns {boolean}
+ */
+export function isCollectionExcluded(collectionName, { bidirectional = false } = {}) {
+    if (!collectionName) return true;
+    if (INTERNAL_COLLECTIONS.includes(collectionName)) return true;
+    if (syncConfig.excludedCollections.includes(collectionName)) return true;
+    if (bidirectional && syncConfig.bidirectionalSync.excludedCollections.includes(collectionName)) return true;
+    return false;
 }
 
 /**

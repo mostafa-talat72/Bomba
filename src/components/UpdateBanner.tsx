@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Download, X } from 'lucide-react';
 import api from '../services/api';
 
@@ -15,6 +16,7 @@ const CHECK_INTERVAL_MS = 5 * 60 * 1000;
 // every 5min. If any peer reports a newer version, shows an amber banner
 // top-center with one-click installer download. No props required.
 const UpdateBanner = () => {
+  const { t } = useTranslation();
   const [newerPeers, setNewerPeers] = useState<NewerPeer[]>([]);
   const [dismissed, setDismissed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,9 +50,9 @@ const UpdateBanner = () => {
     setError('');
     try {
       const result: any = await (api as any).downloadUpdate();
-      if (!result?.ok) setError(result?.message || 'فشل تنزيل المثبت');
+      if (!result?.ok) setError(result?.message || t('updateBanner.downloadFailed'));
     } catch {
-      setError('خطأ في الاتصال بالخادم أثناء التنزيل');
+      setError(t('updateBanner.connectionError'));
     } finally {
       setBusy(false);
     }
@@ -64,7 +66,7 @@ const UpdateBanner = () => {
       <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl shadow-2xl text-sm font-bold bg-amber-500 text-white border border-amber-600">
         <Download className="h-4 w-4 shrink-0" />
         <span>
-          يوجد إصدار أحدث ({first.version}) على جهاز {first.name}
+          {t('updateBanner.newerVersion', { version: first.version, device: first.name })}
           {newerPeers.length > 1 ? ` (+${newerPeers.length - 1})` : ''}
         </span>
         <button
@@ -72,11 +74,11 @@ const UpdateBanner = () => {
           disabled={busy}
           className="px-3 py-1 rounded-lg bg-white text-amber-700 text-xs font-extrabold hover:bg-amber-50 disabled:opacity-60"
         >
-          {busy ? 'جارٍ التنزيل...' : 'تنزيل المثبت'}
+          {busy ? t('updateBanner.downloading') : t('updateBanner.download')}
         </button>
         <button
           onClick={() => setDismissed(true)}
-          title="تجاهل"
+          title={t('updateBanner.dismiss')}
           className="p-1 rounded-lg hover:bg-amber-600/60 text-white"
         >
           <X className="h-4 w-4" />

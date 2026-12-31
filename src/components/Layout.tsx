@@ -43,7 +43,10 @@ import { useApp } from '../context/AppContext';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTablesHeader } from '../context/TablesHeaderContext';
-import { API_BASE_URL } from '../utils/apiBase';
+import { API_BASE_URL, isDesktopApp } from '../utils/apiBase';
+import type { ExitModalProgress } from './ExitBackupModal';
+import ExitConfirmModal, { ExitBlockers } from './ExitConfirmModal';
+import { runBackupWithProgress } from '../utils/exitBackup';
 import { useOrganization } from '../context/OrganizationContext';
 import NotificationCenter from './NotificationCenter';
 import LanStatusBadge from './LanStatusBadge';
@@ -51,13 +54,12 @@ import PermissionGuard from './PermissionGuard';
 import LanguageSwitcher from './LanguageSwitcher';
 import ScrollButtons from './ScrollButtons';
 import OccupiedTablesWarningModal from './OccupiedTablesWarningModal';
-import { getOccupiedTablesCount, getOccupiedTablesNames } from '../utils/occupiedTablesHelper';
+import { getOccupiedTablesCount, getOccupiedTablesNames, getUnpaidBillsLabelsByType, hasExitBlockers } from '../utils/occupiedTablesHelper';
 import { useTabs, isTabablePath, normalizeTabPath } from '../context/TabsContext';
 import protectedRoutes from './ProtectedRoutes';
 import DesktopTabBar from './DesktopTabBar';
 import DesktopDeliveryCallListener from './DesktopDeliveryCallListener';
 import DesktopRingingCard from './DesktopRingingCard';
-import DesktopExitBackup from './DesktopExitBackup';
 
 // عرف نوع read بشكل صحيح
 interface NotificationRead {
@@ -83,6 +85,7 @@ const Layout = () => {
   const { isDarkMode, toggleDarkMode } = useTheme();
   const tablesHeader = useTablesHeader();
   const mainContentRef = useRef<HTMLElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
   const [subscriptionInfo, setSubscriptionInfo] = useState<any>(null);
   const [showLogoutPrintPrompt, setShowLogoutPrintPrompt] = useState(false);
   const currentUserId = user?._id || user?.id;
@@ -90,6 +93,25 @@ const Layout = () => {
   const canPrintConsumptionOnLogout = user?.role === 'admin'
     || String(user?.role) === 'owner'
     || Boolean(currentUserId && organizationOwnerId && String(currentUserId) === String(organizationOwnerId));
+
+  // ارتفاع الهيدر الفعلي كمتغير CSS — تثبت تحته أشرطة الصفحات بدون أرقام ثابتة تتكسر على الموبايل
+  useEffect(() => {
+    const header = headerRef.current;
+    const main = mainContentRef.current;
+    if (!header || !main) return;
+    const apply = () => {
+      main.style.setProperty('--app-header-h', `${header.offsetHeight}px`);
+    };
+    apply();
+    // WebView قديم بلا ResizeObserver: نكتفي بالقياس الأولي وإعادة القياس عند تغيير المقاس
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(apply) : null;
+    observer?.observe(header);
+    window.addEventListener('resize', apply);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', apply);
+    };
+  }, []);
 
   // حساب عدد الجلسات النشطة لكل نوع
   const activePlaystationSessions = sessions.filter(s => s.status === 'active' && s.deviceType === 'playstation').length;
@@ -122,11 +144,17 @@ const Layout = () => {
     return () => clearTimeout(timer);
   }, []);
 
-  // منع إغلاق المتصفح عند وجود طاولات مشغولة
+  // منع إغلاق المتصفح عند وجود طاولات مشغولة أو دليفري/تيك أوي غير مدفوع
+  // (يُتجاوز عند تأكيد تسجيل الخروج/الإغلاق — نفس flags حارس App)
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      const occupiedCount = getOccupiedTablesCount(tables);
-      if (occupiedCount > 0) {
+      let bypass = false;
+      try {
+        bypass =
+          sessionStorage.getItem('bombaLogoutInProgress') === 'true' ||
+          sessionStorage.getItem('bombaDesktopQuitting') === 'true';
+      } catch {}
+      if (!bypass && hasExitBlockers(tables, bills)) {
         e.preventDefault();
         e.returnValue = t('tables.occupiedWarning.confirmClose') || 'There are occupied tables. Are you sure you want to close?';
         return e.returnValue;
@@ -135,7 +163,7 @@ const Layout = () => {
 
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [tables, t]);
+  }, [tables, bills, t]);
 
   // In-app logout confirm (fired by AuthContext instead of window.confirm).
   useEffect(() => {
@@ -214,8 +242,8 @@ const Layout = () => {
   const navigation = [
     { name: t('nav.dashboard'), href: '/dashboard', icon: Home, permissions: ['dashboard'] },
     { name: t('nav.tables', 'الطاولات'), href: '/tables', icon: TableIcon, permissions: ['tables', 'cafe', 'billing'], badgePreparing: preparingOrders, badgeReady: readyOrders },
-    { name: 'تيك أوي', href: '/takeaway', icon: Package2, permissions: ['tables', 'cafe', 'billing', 'takeaway'] },
-    { name: 'دليفري', href: '/delivery', icon: Truck, permissions: ['tables', 'cafe', 'billing', 'delivery'] },
+    { name: t('nav.takeaway'), href: '/takeaway', icon: Package2, permissions: ['tables', 'cafe', 'billing', 'takeaway'] },
+    { name: t('nav.delivery'), href: '/delivery', icon: Truck, permissions: ['tables', 'cafe', 'billing', 'delivery'] },
     { name: t('nav.bills', 'الفواتير'), href: '/bills', icon: Receipt, permissions: ['bills'] },
     { name: t('nav.customers', 'العملاء'), href: '/customers', icon: Users, permissions: ['customers'] },
     {
@@ -334,8 +362,23 @@ const Layout = () => {
       return tables.some((table: any) => String(table._id || table.id) === String(tableId));
     });
 
-    return tableIdsWithStatus.size > 0 || hasOpenBill || hasActiveSession;
+    return tableIdsWithStatus.size > 0 || hasOpenBill || hasActiveSession || hasExitBlockers(tables, bills);
   }, [user, tables, bills, sessions]);
+
+  const unpaidExitLabels = useMemo(() => ({
+    delivery: getUnpaidBillsLabelsByType(bills, 'delivery'),
+    takeaway: getUnpaidBillsLabelsByType(bills, 'takeaway'),
+  }), [bills]);
+
+  // موانع الخروج/الإغلاق للنافذة الموحدة (طاولات + دليفري/تيك أوي غير مدفوع)
+  const exitBlockers: ExitBlockers = useMemo(() => ({
+    occCount: getOccupiedTablesCount(tables),
+    occNames: getOccupiedTablesNames(tables),
+    dCount: unpaidExitLabels.delivery.length,
+    dLabels: unpaidExitLabels.delivery,
+    tCount: unpaidExitLabels.takeaway.length,
+    tLabels: unpaidExitLabels.takeaway,
+  }), [tables, unpaidExitLabels]);
 
   const finishLogout = async () => {
     try { sessionStorage.removeItem('bombaExitGuard'); } catch {}
@@ -364,6 +407,17 @@ const Layout = () => {
   };
 
   const handleLogout = async () => {
+    // ديسكتوب: نسخة احتياطية عند تسجيل الخروج أيضًا (نافذة الموقع أولًا)
+    if (isDesktopApp && !exitDecidedRef.current) {
+      setExitErr('');
+      setExitProg({ percent: 0, phase: 'idle', detail: '' });
+      setShowExitM(true);
+      return;
+    }
+    await handleLogoutCore();
+  };
+
+  const handleLogoutCore = async () => {
     if (hasOccupiedTables) {
       setShowOccupiedWarning(true);
       return;
@@ -376,6 +430,60 @@ const Layout = () => {
     await finishLogout();
   };
 
+  // نافذة النسخ عند تسجيل الخروج (ديسكتوب فقط — تسأل دائمًا، بلا تذكر)
+  const [showExitM, setShowExitM] = useState(false);
+  const [exitBusy, setExitBusy] = useState(false);
+  const [exitProg, setExitProg] = useState<ExitModalProgress>({ percent: 0, phase: 'idle', detail: '' });
+  const [exitErr, setExitErr] = useState('');
+  const exitDecidedRef = useRef(false);
+  // إلغاء نسخة الخروج الجارية من زر × — تُتجاهل نتيجتها المتأخرة
+  const exitCancelRef = useRef(false);
+  const exitBackup = async () => {
+    exitCancelRef.current = false;
+    setExitBusy(true);
+    setExitErr('');
+    try {
+      const r = await runBackupWithProgress((p) =>
+        setExitProg({ percent: p.percent, phase: p.phase, detail: p.detail })
+      );
+      if (exitCancelRef.current) return;
+      if (!r.ok) {
+        setExitErr(r.message || t('layout.backupFailed'));
+        return;
+      }
+    } finally {
+      if (!exitCancelRef.current) setExitBusy(false);
+    }
+    exitDecidedRef.current = true;
+    setShowExitM(false);
+    // تم التأكيد في النافذة الموحدة (شملت الموانع) — لا نافذة تحذير ثانية
+    if (canPrintConsumptionOnLogout) {
+      setShowLogoutPrintPrompt(true);
+    } else {
+      await finishLogout();
+    }
+  };
+  const exitSkip = async () => {
+    exitDecidedRef.current = true;
+    setShowExitM(false);
+    // تم التأكيد في النافذة الموحدة (شملت الموانع) — لا نافذة تحذير ثانية
+    if (canPrintConsumptionOnLogout) {
+      setShowLogoutPrintPrompt(true);
+    } else {
+      await finishLogout();
+    }
+  };
+  // إلغاء من الموحدة: أثناء النسخ يُلغيها ويبقى، وإلا يغلق النافذة فقط
+  const exitCancel = () => {
+    if (exitBusy) {
+      exitCancelRef.current = true;
+      setExitBusy(false);
+      setExitErr('');
+      setExitProg({ percent: 0, phase: 'idle', detail: '' });
+    }
+    setShowExitM(false);
+  };
+
   // حالة فتح قائمة الأجهزة
   const [devicesOpen, setDevicesOpen] = useState(false);
 
@@ -383,7 +491,6 @@ const Layout = () => {
     <div className="flex flex-col h-screen bg-gray-50 dark:bg-gray-900 relative overflow-hidden container-responsive">
       <DesktopDeliveryCallListener />
       <DesktopRingingCard />
-      <DesktopExitBackup />
       {/* شريط التبويبات — أعلى التطبيق وفوق كل النوافذ المنبثقة */}
       {tabCtx.tabsOn && (
         <div className="relative z-[2000] flex-shrink-0">
@@ -635,7 +742,7 @@ const Layout = () => {
           })()}
 
           {/* Top Bar — sticky inside the scroller: never overlaps content */}
-          <header className="bg-white dark:bg-gray-800 shadow-sm border-b border-gray-200 dark:border-gray-700 sticky top-0 z-30">
+          <header ref={headerRef} className="bg-white dark:bg-gray-800 shadow-sm border-b border-gray-200 dark:border-gray-700 sticky top-0 z-30">
             <div className="flex items-center justify-between gap-2 flex-wrap px-3 sm:px-6 py-2 sm:h-16 sm:py-0">
               <div className="flex items-center min-w-0">
                 <button
@@ -647,7 +754,7 @@ const Layout = () => {
                 <button
                   onClick={() => setSidebarCollapsed(v => !v)}
                   className="hidden lg:flex p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700 flex-shrink-0 ms-1"
-                  title={sidebarCollapsed ? "????? ?????? ???????" : "?? ?????? ??????? - ??????? ???"}
+                  title={sidebarCollapsed ? t('layout.showSidebar') : t('layout.hideSidebar')}
                 >
                   {sidebarCollapsed ? <PanelLeftOpen className="h-5 w-5 text-gray-700 dark:text-gray-300" /> : <PanelLeftClose className="h-5 w-5 text-gray-700 dark:text-gray-300" />}
                 </button>
@@ -673,7 +780,7 @@ const Layout = () => {
                       <span className="hidden sm:inline">{t('cafe.manageTables')}</span>
                     </button>
                     <button onClick={tablesHeader.actions.toggleFullscreen}
-                      className="bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 p-2 rounded-lg flex items-center transition-colors" title={tablesHeader.actions.isFullscreen ? 'إنهاء الشاشة الكاملة' : 'شاشة كاملة'}>
+                      className="bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 p-2 rounded-lg flex items-center transition-colors" title={tablesHeader.actions.isFullscreen ? t('layout.exitFullscreen') : t('layout.fullscreen')}>
                       {tablesHeader.actions.isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                     </button>
                     <button onClick={tablesHeader.actions.refresh}
@@ -723,6 +830,10 @@ const Layout = () => {
         isOpen={showOccupiedWarning}
         occupiedTablesCount={getOccupiedTablesCount(tables)}
         occupiedTablesNames={getOccupiedTablesNames(tables)}
+        unpaidDeliveryLabels={unpaidExitLabels.delivery}
+        unpaidTakeawayLabels={unpaidExitLabels.takeaway}
+        unpaidDeliveryCount={unpaidExitLabels.delivery.length}
+        unpaidTakeawayCount={unpaidExitLabels.takeaway.length}
         onConfirm={handleConfirmLogoutWithOccupied}
         onCancel={() => setShowOccupiedWarning(false)}
         isLoading={isConfirmingLogout}
@@ -749,6 +860,20 @@ const Layout = () => {
           </div>
         </div>
       )}
+      <ExitConfirmModal
+        open={showExitM}
+        mode="logout"
+        busy={exitBusy}
+        progress={exitProg}
+        error={exitErr}
+        blockers={exitBlockers}
+        remember={false}
+        setRemember={() => {}}
+        showRemember={false}
+        onBackup={() => void exitBackup()}
+        onSkip={() => void exitSkip()}
+        onCancel={() => exitCancel()}
+      />
     </div>
   );
 };

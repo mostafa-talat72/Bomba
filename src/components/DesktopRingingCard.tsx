@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { isDesktopApp } from '../utils/apiBase';
 import { API_BASE_URL } from '../utils/apiBase';
@@ -18,6 +19,7 @@ interface RingCall {
 // صوت رنين متكرر + الرقم/الاسم + زر إنشاء (يفتح التاب ويأمر الهاتف بالرد) + تجاهل.
 // الهاتف يستمر كما هو (عائمة/نافذة) — هذه مساعدة إضافية فقط.
 export default function DesktopRingingCard() {
+  const { t } = useTranslation();
   const { openTab } = useTabs();
   const [ring, setRing] = useState<RingCall | null>(null);
   const [lookingUp, setLookingUp] = useState(false);
@@ -164,7 +166,7 @@ export default function DesktopRingingCard() {
       getSharedSocket()?.emit('delivery:phone-dismiss', { callId: ring.callId, at: Date.now() });
     } catch {}
     try {
-      toast.success(`📞 جارٍ الرد على ${ring.number} وفتح الدليفري`);
+      toast.success(t('toast.callDelivery.answerOpening', { number: ring.number }));
     } catch {}
     stopSound();
     setRing(null);
@@ -183,7 +185,7 @@ export default function DesktopRingingCard() {
           {ring.number}
         </div>
         {lookingUp ? (
-          <div className="text-xs text-gray-300 mt-1">جارٍ البحث عن العميل...</div>
+          <div className="text-xs text-gray-300 mt-1">{t('callDelivery.searchingCustomer')}</div>
         ) : ring.name || ring.address ? (
           <div className="text-xs text-gray-200 mt-1">
             {ring.name ? <div className="font-bold">{ring.name}</div> : null}

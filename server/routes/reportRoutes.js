@@ -9,6 +9,8 @@ import {
     getRecentActivity,
     exportReportToExcel,
     exportReportToPDF,
+    exportConsumptionReportPDF,
+    exportConsumptionReportExcel,
     getPaymentsByMethod,
 } from "../controllers/reportController.js";
 import { protect, authorize } from "../middleware/auth.js";
@@ -38,6 +40,8 @@ router.get("/recent-activity", getRecentActivity);
 // Export routes
 router.get("/export/excel", exportReportToExcel);
 router.get("/export/pdf", exportReportToPDF);
+router.get("/export/consumption/excel", exportConsumptionReportExcel);
+router.get("/export/consumption/pdf", exportConsumptionReportPDF);
 
 // @desc    Get sales report
 // @route   GET /api/reports/sales

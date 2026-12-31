@@ -1,5 +1,6 @@
 import { Bill } from '../../services/api';
 import { formatCurrency as formatCurrencyUtil, formatDecimal } from '../../utils/formatters';
+import i18n from '../../i18n/config';
 
 export interface LocalOrderItem {
   menuItem: string;
@@ -46,6 +47,10 @@ export const getTableAgeColor = (bills: Bill[]): 'green' | 'yellow' | 'orange' |
   return 'red';                        // > 2 hrs (includes days / months)
 };
 
+/** Short elapsed-time unit in the current UI language, digits included. */
+const ageUnit = (unit: 'seconds' | 'minutes' | 'hours' | 'days' | 'weeks' | 'months', n: number): string =>
+  i18n.t(`common.age.${unit}`, { n: formatDecimal(n) });
+
 export const getAgeLabel = (bills: Bill[]): string => {
   const ms = getTableAgeMs(bills);
   if (ms === null) return '';
@@ -58,36 +63,36 @@ export const getAgeLabel = (bills: Bill[]): string => {
   const totalMonths   = Math.floor(totalDays    / 30);
 
   // < 1 minute
-  if (totalMinutes < 1)  return `${totalSeconds}ث`;
+  if (totalMinutes < 1)  return ageUnit('seconds', totalSeconds);
 
   // < 1 hour  → show minutes (+ remaining seconds if < 10 min)
   if (totalHours < 1) {
     const secs = totalSeconds % 60;
-    if (totalMinutes < 10 && secs > 0) return `${totalMinutes}د ${secs}ث`;
-    return `${totalMinutes}د`;
+    if (totalMinutes < 10 && secs > 0) return `${ageUnit('minutes', totalMinutes)} ${ageUnit('seconds', secs)}`;
+    return ageUnit('minutes', totalMinutes);
   }
 
   // < 24 hours → show hours + remaining minutes
   if (totalDays < 1) {
     const mins = totalMinutes % 60;
-    return mins > 0 ? `${totalHours}س ${mins}د` : `${totalHours}س`;
+    return mins > 0 ? `${ageUnit('hours', totalHours)} ${ageUnit('minutes', mins)}` : ageUnit('hours', totalHours);
   }
 
   // < 7 days → show days + remaining hours
   if (totalWeeks < 1) {
     const hrs = totalHours % 24;
-    return hrs > 0 ? `${totalDays}ي ${hrs}س` : `${totalDays}ي`;
+    return hrs > 0 ? `${ageUnit('days', totalDays)} ${ageUnit('hours', hrs)}` : ageUnit('days', totalDays);
   }
 
   // < 4 weeks → show weeks + remaining days
   if (totalMonths < 1) {
     const days = totalDays % 7;
-    return days > 0 ? `${totalWeeks}أ ${days}ي` : `${totalWeeks}أ`;
+    return days > 0 ? `${ageUnit('weeks', totalWeeks)} ${ageUnit('days', days)}` : ageUnit('weeks', totalWeeks);
   }
 
   // ≥ 1 month → show months + remaining days
   const remainingDays = totalDays % 30;
-  return remainingDays > 0 ? `${totalMonths}ش ${remainingDays}ي` : `${totalMonths}ش`;
+  return remainingDays > 0 ? `${ageUnit('months', totalMonths)} ${ageUnit('days', remainingDays)}` : ageUnit('months', totalMonths);
 };
 
 /** Creator display name of an order (populated createdBy {name} or snapshot). Empty when unknown. */

@@ -1,23 +1,28 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { Navigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import appIcon from '../assets/app-icon.png';
 
 // شاشة تحميل أثناء تقسيم الحزم
-export const PageLoader = () => (
-  <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
-    <div className="text-center">
-      <img src={appIcon} alt="MTE Systems" className="w-20 h-20 rounded-3xl shadow-lg object-contain mx-auto mb-4 animate-spin" style={{ animationDuration: '2.5s' }} />
-      <p className="text-gray-600 dark:text-gray-300">جارٍ التحميل...</p>
+export const PageLoader = () => {
+  const { t } = useTranslation();
+  return (
+    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
+      <div className="text-center">
+        <img src={appIcon} alt="MTE Systems" className="w-20 h-20 rounded-3xl shadow-lg object-contain mx-auto mb-4 animate-spin" style={{ animationDuration: '2.5s' }} />
+        <p className="text-gray-600 dark:text-gray-300">{t('common.loading')}</p>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 const ProtectedRoute = ({ children, requiredPermissions = [], requiredRole }: {
   children: React.ReactNode;
   requiredPermissions?: string[];
   requiredRole?: string;
 }) => {
+  const { t } = useTranslation();
   const { user, isAuthenticated, isLoading } = useApp();
   if (isLoading) return <PageLoader />;
 
@@ -84,13 +89,13 @@ const ProtectedRoute = ({ children, requiredPermissions = [], requiredRole }: {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z" />
                 </svg>
               </div>
-              <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">لا توجد صلاحيات متاحة</h2>
-              <p className="text-gray-600 dark:text-gray-300 mb-4">لم يتم منحك أي صلاحيات للوصول إلى النظام</p>
+              <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">{t('protectedRoute.noAccessTitle')}</h2>
+              <p className="text-gray-600 dark:text-gray-300 mb-4">{t('protectedRoute.noAccessDesc')}</p>
               <button
                 onClick={() => window.location.reload()}
                 className="px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors"
               >
-                إعادة المحاولة
+                {t('common.retry')}
               </button>
             </div>
           </div>

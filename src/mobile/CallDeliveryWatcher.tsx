@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { useApp } from '../context/AppContext';
 import { isNativeAndroid } from './isNative';
@@ -18,10 +19,13 @@ import IncomingCallModal, { useIncomingCaller } from './IncomingCallModal';
  * والمستخدم يكمل الباقي بنفسه في صفحة الدليفري.
  */
 const CallDeliveryWatcher: React.FC = () => {
+  const { t } = useTranslation();
   const { user } = useApp() as any;
   const navigate = useNavigate();
   const userId = String((user as any)?._id || (user as any)?.id || '');
   const { call, setCall, caller, setCaller, lookingUp, setLookingUp } = useIncomingCaller();
+  // نبضة إعادة التهيئة عند تبديل المفتاح (تفعيل لاحق بلا إعادة تشغيل)
+  const [toggleTick, setToggleTick] = useState(0);
 
   // بحث العميل برقم المتصل — مشترك بين نافذة التطبيق وزر النافذة العائمة
   const lookupCaller = async (digits: string) => {
@@ -63,7 +67,7 @@ const CallDeliveryWatcher: React.FC = () => {
           if (settled) return;
           settled = true;
           noteSockEmit('call-create-NOACK');
-          toast.warning('📤 أُرسل بلا تأكيد من السيرفر — تحقق من الرئيسي والسيرفر');
+          toast.warning(t('toast.callDelivery.noAck'));
         }, 6000);
         try {
           s.emit(
@@ -75,25 +79,25 @@ const CallDeliveryWatcher: React.FC = () => {
               clearTimeout(timer);
               if (ack && (ack as any).ok) {
                 noteSockEmit('call-create-ACK');
-                toast.success('✅ استلم الجهاز الرئيسي الطلب');
+                toast.success(t('toast.callDelivery.received'));
               } else {
                 noteSockEmit('call-create-NOACK');
-                toast.warning('📤 أُرسل بلا تأكيد من السيرفر — تحقق من الرئيسي والسيرفر');
+                toast.warning(t('toast.callDelivery.noAck'));
               }
             }
           );
-          toast.info('📤 جارٍ الإرسال للجهاز الرئيسي...');
+          toast.info(t('toast.callDelivery.sending'));
         } catch {
           clearTimeout(timer);
           noteSockEmit('call-create-NOSOCK');
-          toast.error('تعذر الاتصال بالسيرفر — تحقق من الشبكة');
+          toast.error(t('toast.callDelivery.serverUnreachable'));
         }
       } else {
         noteSockEmit('call-create-NOSOCK');
-        toast.error('تعذر الاتصال بالسيرفر — تحقق من الشبكة');
+        toast.error(t('toast.callDelivery.serverUnreachable'));
       }
     } catch {
-      toast.error('تعذر الإرسال للجهاز الرئيسي');
+      toast.error(t('toast.callDelivery.sendFailed'));
     }
   };
 
@@ -103,6 +107,16 @@ const CallDeliveryWatcher: React.FC = () => {
     if (t === 'desktop') sendToDesktop(phone, name, address);
     else goDelivery(phone, name, address);
   };
+
+  useEffect(() => {
+    const h = () => setToggleTick((t) => t + 1);
+    window.addEventListener('mte:call-toggle-changed', h);
+    return () => {
+      try {
+        window.removeEventListener('mte:call-toggle-changed', h);
+      } catch {}
+    };
+  }, []);
 
   useEffect(() => {
     if (!isNativeAndroid() || !userId || !isCallDeliveryEnabled(userId)) return;
@@ -222,7 +236,7 @@ const CallDeliveryWatcher: React.FC = () => {
       } catch {}
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
+  }, [userId, toggleTick]);
 
   const ignore = () => {
     setCall(null);

@@ -1,4 +1,5 @@
 import Logger from '../../middleware/logger.js';
+import { isCollectionExcluded } from '../../config/syncConfig.js';
 
 /**
  * Initial Sync Service
@@ -47,10 +48,12 @@ class InitialSyncService {
             // Get all collections from Atlas
             const collections = await atlasConnection.db.listCollections().toArray();
             
-            // Filter collections to sync (exclude system collections and origin tracking)
+            // Filter collections to sync (exclude system collections, origin tracking
+            // and local-only collections such as the email outbox)
             const collectionsToSync = collections
                 .map(c => c.name)
-                .filter(name => !name.startsWith('system.') && name !== '_origin_tracking');
+                .filter(name => !name.startsWith('system.') && name !== '_origin_tracking')
+                .filter(name => !isCollectionExcluded(name, { bidirectional: true }));
 
             Logger.info(`📂 Found ${collectionsToSync.length} collections to sync`);
 

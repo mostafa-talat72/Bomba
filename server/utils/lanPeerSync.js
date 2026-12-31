@@ -17,6 +17,7 @@
 import mongoose from "mongoose";
 import lanMeshDiscovery from "./lanDiscovery.js";
 import Logger from "../middleware/logger.js";
+import syncConfig from "../config/syncConfig.js";
 import { isViableReplacementDoc, missingRequiredFields } from "./syncReplaceGuard.js";
 
 export const LAN_PUSH_TIMEOUT_MS = 2000;
@@ -65,6 +66,9 @@ function isSafeCollection(name) {
     if (name.startsWith("system.")) return false;
     if (name.includes("$") || name.includes("\0")) return false;
     if (name.length > 120) return false;
+    // Local-only queues (emailoutboxes) are never pushed to or accepted from peers
+    if (syncConfig.excludedCollections.includes(name)) return false;
+    if (syncConfig.bidirectionalSync?.excludedCollections?.includes(name)) return false;
     return true;
 }
 
@@ -299,6 +303,21 @@ export async function applyReceivedDoc(collectionName, doc, operation) {
     }
     const toApply = normalizeIncomingDoc(collectionName, depopulated);
     await markLanOrigin(toApply._id);
+
+    // الفواتير: دمج سجلات المال بدل الاستبدال — دفعة جهاز لا تُسقط أبدًا
+    // حتى لو كانت نسخته أقدم (LWW كان يفقد دفعات الأجهزة المتزامنة).
+    if (collectionName === "bills") {
+        try {
+            const existingBill = await collection.findOne({ _id: toApply._id });
+            if (existingBill) {
+                const { applyMergedBill } = await import("./billPaymentMerge.js");
+                const res = await applyMergedBill(collection, existingBill, toApply);
+                return { applied: op, doc: res.doc };
+            }
+        } catch (mergeErr) {
+            Logger.warn(`[LanMesh] bill merge failed (falling back to replace): ${mergeErr.message}`);
+        }
+    }
 
     // Last-write-wins: skip when local copy is newer.
     try {

@@ -10,6 +10,8 @@ import {
     getReportSettings,
     canManageReports,
     sendReportNow,
+    getReportDeliveryStatus,
+    retryReportDelivery,
     canManagePayroll,
     updatePayrollPermissions,
 } from "../controllers/organizationController.js";
@@ -40,6 +42,8 @@ router.get("/report-settings", getReportSettings);
 router.put("/report-settings", updateReportSettings);
 router.get("/can-manage-reports", canManageReports);
 router.post("/send-report-now", sendReportNow);
+router.get("/report-delivery", getReportDeliveryStatus);
+router.post("/report-delivery/:id/retry", retryReportDelivery);
 
 // Payroll permissions routes
 router.get("/can-manage-payroll", canManagePayroll);

@@ -5,7 +5,8 @@
   },
   "common": {
     "save": "sauvegarder",
-    "cancel": "annulation",
+    "listSeparator": ", ",
+    "cancel": "Annuler",
     "delete": "supprimer",
     "edit": "amendement",
     "add": "ajout",
@@ -23,7 +24,7 @@
     "import": "importer",
     "print": "imprimer",
     "close": "clôture",
-    "confirm": "pour être sûr",
+    "confirm": "Confirmer",
     "unknown": "inconnu",
     "loading": "Chargement...",
     "success": "Il a réussi",
@@ -74,7 +75,20 @@
     "quantity": "x{{count}}",
     "elapsedMinutes": "{{minutes}} min",
     "elapsedHours": "{{hours}}h {{minutes}}m",
-    "refresh": "Actualiser"
+    "age": {
+      "seconds": "{{n}}s",
+      "minutes": "{{n}}min",
+      "hours": "{{n}}h",
+      "days": "{{n}}j",
+      "weeks": "{{n}}sem",
+      "months": "{{n}}mois"
+    },
+    "refresh": "Actualiser",
+    "optional": "Facultatif",
+    "select": "Sélectionner",
+    "retry": "Réessayer",
+    "reload": "Recharger",
+    "sending": "Envoi en cours..."
   },
   "_meta": {
     "languageCode": "fr",
@@ -116,7 +130,8 @@
     "shifts": "Quarts de travail",
     "noPages": "Aucune page disponible",
     "noPermissions": "Aucun pouvoir ne vous est accordé",
-    "swipeToOpen": "→ Faites glisser pour ouvrir le menu"
+    "swipeToOpen": "→ Faites glisser pour ouvrir le menu",
+    "kitchenDisplay": "Affichage cuisine"
   },
   "auth": {
     "login": "Se connecter",
@@ -216,7 +231,20 @@
     "sendResetLinkFailed": "Échec de l'envoi du lien de réinitialisation du mot de passe",
     "sendResetLinkError": "Une erreur s'est produite lors de l'envoi du lien de réinitialisation du mot de passe",
     "resendActivation": "Renvoyer le lien d'activation",
-    "emailLabel": "e-mail"
+    "emailLabel": "e-mail",
+    "searchLanguages": "Rechercher une langue",
+    "noLanguagesFound": "Aucune langue trouvée",
+    "identifier": "Téléphone",
+    "identifierPlaceholder": "Saisissez le nom, l’e-mail ou le téléphone",
+    "identifierRequired": "Nom, e-mail ou téléphone requis",
+    "usernameInvalid": "Le nom d'utilisateur doit contenir 3-20 caractères : lettres, chiffres et souligné uniquement",
+    "phoneInvalid": "Format de numéro égyptien invalide",
+    "username": "Nom d'utilisateur",
+    "usernamePlaceholder": "Saisissez le nom d'utilisateur (lettres, chiffres, souligné)",
+    "phone": "Téléphone",
+    "phonePlaceholder": "Saisissez le téléphone (ex. 01012345678)",
+    "usernameTaken": "Ce nom d'utilisateur est déjà pris",
+    "phoneTaken": "Ce numéro de téléphone est déjà enregistré"
   },
   "roles": {
     "admin": "chef",
@@ -744,7 +772,14 @@
       "canMoveBillTakeawayToTable": "Facture à emporter vers table",
       "canMoveBillTakeawayToTableDesc": "Autoriser le déplacement d'une facture à emporter vers une table",
       "canMoveBillDeliveryToTable": "Facture livraison vers table",
-      "canMoveBillDeliveryToTableDesc": "Autoriser le déplacement d'une facture de livraison vers une table"
+      "canMoveBillDeliveryToTableDesc": "Autoriser le déplacement d'une facture de livraison vers une table",
+      "tables": "Tables",
+      "tablesDesc": "Contrôle total de la page Tables unifiée : commandes, tickets, sessions et paiements",
+      "kitchenDisplayDesc": "Accès à l'écran des commandes cuisine",
+      "view_all_bills": "Voir tous les tickets",
+      "view_all_billsDesc": "Voir les tickets de tous les utilisateurs sur la page Tables",
+      "canEditItemPrice": "Modifier le prix de l'article",
+      "canEditItemPriceDesc": "Permettre la modification du prix dans la commande"
     },
     "status": "l'état",
     "totalUsers": "Utilisateurs",
@@ -843,7 +878,9 @@
       "saving": "Économie...",
       "updateUser": "Mise à jour utilisateur",
       "addUser": "Ajouter un utilisateur",
-      "selfLockNote": "Vous ne pouvez pas modifier votre rôle ou vos permissions"
+      "selfLockNote": "Vous ne pouvez pas modifier votre rôle ou vos permissions",
+      "username": "Nom d'utilisateur",
+      "usernamePlaceholder": "Saisissez le nom d'utilisateur (lettres, chiffres, souligné)..."
     },
     "updateUserData": "Mettre à jour les données utilisateur",
     "addNewUserToSystem": "Ajouter un nouvel utilisateur au système",
@@ -1325,8 +1362,8 @@
     "editItem": "Modifier la catégorie",
     "editItemTitle": "Modifier l'élément",
     "category": "Catégorie",
-    "price": "le prix",
-    "priceEGP": "Prix ​​(EGP)",
+    "price": "Prix",
+    "priceEGP": "Prix (EGP)",
     "available": "disponible",
     "unavailable": "Pas disponible",
     "availableForOrder": "Disponible sur commande",
@@ -1493,7 +1530,58 @@
       "sectionDeletedSuccess": "La partition a été supprimée avec succès",
       "categoryAddedSuccess": "La catégorie a été ajoutée avec succès",
       "categoryUpdatedSuccess": "La catégorie a été mise à jour avec succès",
-      "categoryDeletedSuccess": "La catégorie a été supprimée avec succès"
+      "categoryDeletedSuccess": "La catégorie a été supprimée avec succès",
+      "sizeNameRequired": "Le nom de la taille est requis",
+      "saveError": "Échec de l'enregistrement",
+      "mergeMaxItems": "Limite d’articles à fusionner dépassée",
+      "mergeDifferentCategories": "Impossible de fusionner des articles de catégories différentes",
+      "mergeCountInvalid": "Nombre invalide pour la fusion",
+      "mergeNameRequired": "Le nom de l'article fusionné est requis",
+      "mergeSuccess": "Fusion réussie",
+      "mergeError": "Échec de la fusion"
+    },
+    "availableRawMaterials": "matières premières disponibles",
+    "defaultSize": "Taille par défaut",
+    "merge": {
+      "sizes": {
+        "small": "Petit",
+        "medium": "Moyen",
+        "large": "Grand",
+        "family": "Familial"
+      },
+      "needOneMore": "Sélectionnez au moins un autre article à fusionner",
+      "ready": "Prêt à fusionner",
+      "maxReached": "Limite de fusion atteinte",
+      "mergeAsSizes": "Fusionner comme tailles",
+      "dialogSubtitle": "Fusionner plusieurs articles en un seul avec plusieurs tailles",
+      "snapshotNote": "Remarque : un instantané des données actuelles est conservé avant la fusion",
+      "mergedNameLabel": "Nom de l'article fusionné",
+      "categoryNote": "Choisissez la catégorie appropriée pour l'article fusionné",
+      "sizeHeader": "Taille",
+      "fromItemHeader": "Depuis l'article",
+      "deleteWarning": "Les articles suivants seront supprimés et remplacés par l'article fusionné :",
+      "merging": "Fusion en cours...",
+      "confirm": "Confirmer la fusion",
+      "selectedCount": "{{total}} articles sélectionnés",
+      "keepCheapest": "L'article le moins cher sera conservé : {{name}}"
+    },
+    "variantsTitle": "Tailles et prix",
+    "variantSize": "Taille",
+    "sizePlaceholder": "ex. : Moyenne",
+    "sizeExists": "Cette taille existe déjà",
+    "sizeNameRequired": "Saisissez un nom de taille pour chaque ligne",
+    "sizePriceRequired": "Saisissez un prix valide pour chaque taille",
+    "optionalFields": "Champs facultatifs : SKU / code-barres",
+    "optionalPlaceholder": "Facultatif",
+    "barcode": "Code-barres",
+    "customSizePlaceholder": "Nom de taille personnalisé (ex. : Spécial)",
+    "sizesHelp": "Vous pouvez ajouter les 4 tailles par défaut ou tout nom personnalisé. Chaque taille a son propre prix.",
+    "sizes": {
+      "normal": "Normal",
+      "small": "Petite",
+      "medium": "Moyenne",
+      "large": "Grande",
+      "family": "Familiale"
     }
   },
   "reports": {
@@ -1619,7 +1707,8 @@
     "controllers": {
       "single": "1-2 Daraat",
       "triple": "3 Daraat",
-      "quad": "4 boucliers"
+      "quad": "4 boucliers",
+      "dual": "Double"
     },
     "sessionsCountLabel": "Nombre de séances",
     "revenueLabel": "Revenu",
@@ -1751,7 +1840,10 @@
       "dateRange": "Du {{start}} au {{end}}",
       "printDate": "Imprimer l'historique",
       "footer": "Ce rapport a été généré par MTE Systems System - Tous droits réservés © {{year}}"
-    }
+    },
+    "exportPDFHint": "Exporter le rapport complet en PDF",
+    "exporting": "Export en cours…",
+    "exportExcelHint": "Exporter le rapport complet en Excel"
   },
   "settings": {
     "title": "Paramètres",
@@ -1764,7 +1856,8 @@
       "organization": "Facilité",
       "myprint": "Mon imprimante",
       "devices": "Appareils et jumelage",
-      "maintenance": "Sauvegarde et maintenance"
+      "maintenance": "Sauvegarde et maintenance",
+      "myNotifications": "Mes notifications"
     },
     "profile": {
       "title": "Profil",
@@ -1781,7 +1874,9 @@
         "nameEmailRequired": "Le nom et l'e-mail sont requis",
         "updateFailed": "Une erreur s'est produite lors de la mise à jour du profil",
         "unexpected": "Une erreur inattendue s'est produite lors de la mise à jour du profil"
-      }
+      },
+      "username": "Nom d'utilisateur",
+      "usernamePlaceholder": "Saisissez votre nom d'utilisateur"
     },
     "password": {
       "title": "changer le mot de passe",
@@ -2061,8 +2156,40 @@
         "sendNow": "Envoyer le rapport maintenant",
         "sending": "Envoi...",
         "saveSettings": "Enregistrer les paramètres du rapport",
+        "deliveryTitle": "État de livraison des rapports",
+        "deliveryOnline": "Connecté au serveur de messagerie",
+        "deliveryOffline": "Pas de connexion Internet — nouvelle tentative automatique",
+        "deliveryPendingCount": "{{count}} rapport(s) en attente",
+        "deliveryRefresh": "Actualiser",
+        "deliveryRetryNow": "Réessayer maintenant",
+        "deliveryNoJobs": "Aucun rapport en attente — tout a été livré",
+        "deliveryDaily": "Rapport quotidien",
+        "deliveryMonthly": "Rapport mensuel",
+        "deliveryStatusSent": "Envoyé",
+        "deliveryStatusPending": "En attente",
+        "deliveryStatusPartial": "Partiellement envoyé",
+        "deliveryStatusFailed": "Échec",
+        "deliveryStatusExpired": "Expiré",
+        "deliveryRecipients": "Destinataires",
+        "deliveryNextRetry": "Prochaine tentative",
+        "deliveryErrorExpired": "Le rapport a expiré avant d'avoir pu être envoyé",
         "noPermission": "Aucune validité",
-        "noPermissionMessage": "Vous n'êtes pas autorisé à gérer les paramètres du rapport. Veuillez contacter le propriétaire de l'établissement."
+        "noPermissionMessage": "Vous n'êtes pas autorisé à gérer les paramètres du rapport. Veuillez contacter le propriétaire de l'établissement.",
+        "allSections": "Tout",
+        "modCosts": "Coûts",
+        "modEmployees": "Employés",
+        "modPC": "Ordinateur",
+        "modPS": "PlayStation",
+        "scopeAllSections": "Toutes les sections",
+        "scopeTitle": "Personnaliser le rapport",
+        "sectionsHint": "Vide = toutes les sections. Les chiffres viennent des sections choisies uniquement.",
+        "sectionsLabel": "Sections du menu dans le rapport",
+        "scopeSections": "{{count}} sections",
+        "scopeExcept": "Sans : {{items}}",
+        "modEmployeesFull": "Rapport des employés",
+        "modCostsFull": "Coûts",
+        "modPSFull": "PlayStation",
+        "modPCFull": "Ordinateur"
       },
       "printSettings": {
         "title": "Paramètres d'impression",
@@ -2313,7 +2440,52 @@
         "copyPerSectionBillDeliveryDesc": "Configurer les imprimantes de copies supplémentaires par section (factures livraison)",
         "copyPerSectionConsumptionTitle": "Copies par section (Rapport consommation)",
         "copyPerSectionConsumptionDesc": "Configurer les imprimantes de copies supplémentaires par section (rapport consommation)",
-        "defaultPrinterDesc": "Utilisée quand un document ou une copie n'est dirigé vers aucune imprimante."
+        "defaultPrinterDesc": "Utilisée quand un document ou une copie n'est dirigé vers aucune imprimante.",
+        "myDevice": "Mon imprimante",
+        "myDeviceDesc": "Paramètres d’impression pour cet appareil uniquement",
+        "autoCut": "Coupe papier auto",
+        "autoCutDesc": "Couper le papier après impression (si supportée)",
+        "charactersPerLine": "Caractères par ligne",
+        "printerType": "Type d'imprimante",
+        "none": "Sans imprimante",
+        "usb": "Imprimante USB",
+        "network": "Imprimante réseau",
+        "bluetooth": "Imprimante Bluetooth",
+        "printerTypeDesc": "Choisissez le type d'imprimante utilisé",
+        "printerDevice": "Identifiant de l'imprimante",
+        "detecting": "Détection...",
+        "detectPrinters": "Détecter les imprimantes",
+        "printerDeviceDesc": "Identifiant de l'imprimante (USB)",
+        "availablePrinters": "Imprimantes disponibles",
+        "test": "Tester",
+        "printerIP": "Adresse IP",
+        "printerIPDesc": "Adresse IP de l’imprimante réseau",
+        "printerPort": "Port",
+        "printerPortDesc": "Port de l’imprimante réseau (défaut : 9100)",
+        "printHeader": "Imprimer l’en-tête",
+        "printHeaderDesc": "Imprimer l’en-tête du ticket (nom, date, etc.)",
+        "printFooter": "Imprimer le pied",
+        "printFooterDesc": "Imprimer le pied du ticket (merci, infos)",
+        "detectFailed": "Échec de détection des imprimantes",
+        "testSuccess": "Imprimante connectée et prête",
+        "cashDrawerOpened": "Tiroir-caisse ouvert avec succès",
+        "cashDrawerFailed": "Échec d'ouverture du tiroir-caisse",
+        "openCashDrawer": "Ouvrir le tiroir-caisse",
+        "openCashDrawerDesc": "Ouvrir automatiquement le tiroir-caisse lors de l'impression des factures uniquement",
+        "openCashDrawerOnPayment": "Ouvrir le tiroir-caisse au paiement complet",
+        "openCashDrawerOnPaymentDesc": "Ouvrir automatiquement le tiroir-caisse lors du paiement intégral de la facture (peut aussi être ouvert manuellement)",
+        "autoPrintOnPayment": "Impression automatique de la facture au paiement",
+        "promptOrderPrintSections": "Choisir les sections de la commande avant impression",
+        "promptOrderPrintSectionsDesc": "Afficher un sélecteur de sections lorsque la commande contient plusieurs sections",
+        "autoPrintOnPaymentDesc": "Imprimer automatiquement la facture lors du paiement intégral (peut être désactivé)",
+        "charactersPerLineDesc": "Nombre de caractères par ligne (par défaut : 48)",
+        "directPrint": "Impression directe",
+        "directPrintDesc": "Imprimer directement sans ouvrir la fenêtre d'aperçu",
+        "printTest": "Test d'impression",
+        "printTestDesc": "Imprimer une page de test pour vérifier la connexion de l'imprimante",
+        "printersDetected": "{{count}} imprimante(s) détectée(s)",
+        "testFailed": "Échec du test de l'imprimante : {{error}}",
+        "cashDrawerDisabled": "L'ouverture du tiroir-caisse au paiement est désactivée dans les paramètres"
       },
       "saveSettings": "Enregistrer les paramètres",
       "saveAllSettings": "Tous les paramètres ont été enregistrés avec succès",
@@ -2335,7 +2507,16 @@
       "logoHint": "Imprimé à côté/au-dessus du nom.",
       "logoUpload": "Charger le logo",
       "logoRemove": "Supprimer",
-      "logoTooBig": "Image trop lourde (1MB)"
+      "logoTooBig": "Image trop lourde (1MB)",
+      "fixedDiscount": {
+        "title": "Remise fixe",
+        "desc": "Remise en pourcentage appliquée automatiquement à chaque commande selon son type. Chaque section peut avoir son taux ou utiliser celui par défaut.",
+        "enable": "Activer la remise fixe",
+        "maxCap": "Plafond maximal (devise)",
+        "defaultPercentage": "Pourcentage par défaut (%)",
+        "sectionOverrides": "Taux par section (0 = défaut)",
+        "noCapPlaceholder": "0 = sans plafond"
+      }
     },
     "errors": {
       "loadSettings": "Une erreur s'est produite lors du chargement des paramètres"
@@ -2387,7 +2568,8 @@
       "downloadTitle": "Télécharger pour transférer via USB",
       "restore": "Restaurer",
       "restoring": "Restauration...",
-      "restoreWarn": "Attention : la restauration remplace toute la base actuelle (sauvegarde de sécurité d'abord)"
+      "restoreWarn": "Attention : la restauration remplace toute la base actuelle (sauvegarde de sécurité d'abord)",
+      "perDeviceNote": "Ce chemin concerne uniquement cet appareil serveur — chaque machine est configurée séparément selon ses sections."
     },
     "myPrint": {
       "title": "Paramètres de mon imprimante",
@@ -2409,8 +2591,76 @@
       "instanceIdDesc": "Affichée dans les numéros. Ne régénérez qu'en cas de suspicion de clonage.",
       "instanceIdRegen": "Régénérer",
       "instanceIdConfirm": "Confirmer ?",
-      "instanceIdCancel": "Annuler"
-    }
+      "instanceIdCancel": "Annuler",
+      "title": "Maintenance de la base de données",
+      "desc": "Vérifie les types de données de toutes les collections et corrige les valeurs corrompues (auto à chaque démarrage du serveur).",
+      "running": "Vérification...",
+      "runAudit": "Lancer la vérification maintenant",
+      "failed": "Échec de la vérification",
+      "done": "Vérification terminée ({{collections}} collections) : {{docs}} documents corrigés ({{fields}} champs)",
+      "allOk": "Vérification terminée ({{collections}} collections) : toutes les données sont intactes"
+    },
+    "devices": {
+      "desktop": "Bureau",
+      "mobile": "Mobile",
+      "browser": "Navigateur",
+      "loadFail": "Échec du chargement des appareils",
+      "title": "Appareils connectés",
+      "desc": "Liste des appareils connectés au système",
+      "empty": "Aucun appareil",
+      "online": "En ligne",
+      "offline": "Hors ligne",
+      "print": "Imprimer",
+      "allowed": "Autorisé",
+      "blocked": "Bloqué",
+      "forget": "Oublier",
+      "device": "Appareil",
+      "ip": "IP",
+      "user": "Utilisateur",
+      "status": "Statut",
+      "actions": "Actions",
+      "forgetConfirm": "Oublier cet appareil ?"
+    },
+    "mobile": {
+      "title": "Connecter un téléphone via Wi-Fi",
+      "desc": "Scannez ce code avec la caméra du téléphone pour ouvrir le système",
+      "scanHint": "Dirigez la caméra vers le code pour ouvrir l'application",
+      "chromeOnly": "Ouvrir dans Chrome uniquement (Android)",
+      "chromeHint": "Le code ouvre Chrome directement sur Android. Sur iPhone, copiez le lien dans Chrome.",
+      "multiNet": "Cet appareil est sur plusieurs réseaux — chacun a son code. Si l'un ne s'ouvre pas, essayez l'autre.",
+      "copy": "Copier le lien",
+      "copied": "Copié !",
+      "refresh": "Actualiser",
+      "noLan": "Aucune adresse réseau détectée. Connectez cet appareil au Wi-Fi puis actualisez.",
+      "appQrShow": "Afficher le QR de l'application (port du serveur)",
+      "browserQrTitle": "Pour le navigateur (téléphone/tablette)",
+      "appQrTitle": "Pour l'application uniquement — scannez dans l'application",
+      "appQrHint": "Saisit l'adresse du serveur dans l'application — ne pas ouvrir dans le navigateur",
+      "pair": {
+        "title": "Associer le téléphone à l'appareil principal",
+        "desc": "Scannez le code-barres d'association depuis l'écran de l'appareil principal (carte d'association du téléphone)",
+        "scan": "Scanner le code-barres",
+        "or": "ou",
+        "save": "Enregistrer et connecter",
+        "invalid": "URL invalide — ex. : http://192.168.1.50:5000",
+        "scanFailed": "Échec du scan — saisissez l'adresse manuellement"
+      },
+      "callDelivery": {
+        "section": "Appels de livraison (application mobile uniquement)",
+        "toggle": "Proposer une nouvelle livraison à l'appel entrant",
+        "hint": "Quand le téléphone sonne et que l'application est ouverte, la création d'une livraison avec le numéro de l'appelant est proposée — vous complétez le reste.",
+        "title": "Appel entrant 📞",
+        "searching": "Récupération des données de l'appelant...",
+        "knownCustomer": "Client enregistré",
+        "unknownCustomer": "Nouveau numéro — sera créé comme nouveau client",
+        "ask": "Créer une nouvelle commande de livraison avec ce numéro ?",
+        "create": "Créer la livraison",
+        "ignore": "Ignorer"
+      }
+    },
+    "tabsLabel": "Sections des paramètres",
+    "logoAlt": "Logo",
+    "developerCredit": "Conçu et développé par l'ing. Mostafa Talaat pour des solutions logicielles"
   },
   "gaming": {
     "playstation": {
@@ -2580,7 +2830,8 @@
     "computerCustomer": "Client informatique",
     "notifications": {
       "endTimeBeforeStart": "L'heure de fin doit être après l'heure de début"
-    }
+    },
+    "searchTable": "Rechercher une table..."
   },
   "consumptionReport": {
     "title": "Rapport de consommation",
@@ -2589,7 +2840,12 @@
       "refresh": "Mise à jour des données",
       "print": "imprimer",
       "export": "Exporter le rapport",
-      "retry": "Réessayer"
+      "retry": "Réessayer",
+      "exportPdfHint": "Exporter le rapport de consommation en PDF",
+      "exporting": "Export en cours…",
+      "exportPdf": "Exporter PDF",
+      "exportExcelHint": "Exporter le rapport de consommation en Excel",
+      "exportExcel": "Exporter Excel"
     },
     "dateRange": {
       "title": "Portée du rapport",
@@ -2671,7 +2927,13 @@
       "thankYou": "Merci à tous",
       "footer": "Ce système a été conçu et développé par Mustafa Talaat Software Solutions | 01116626164",
       "printButton": "Imprimer le rapport"
-    }
+    },
+    "logoutPrintPrompt": "Imprimer le rapport de consommation avant de se déconnecter ?",
+    "logoutLoadingData": "Récupération des données du rapport de consommation...",
+    "logoutPrinting": "Impression du rapport de consommation...",
+    "logoutPleaseWait": "Veuillez patienter jusqu'à la fin de l'impression",
+    "hoursShort": "h",
+    "minutesShort": "min"
   },
   "orderPrint": {
     "title": "Composer le numéro",
@@ -2715,7 +2977,10 @@
     "user": "Caissier",
     "customerPhone": "Téléphone du client",
     "customerAddress": "Adresse du client",
-    "relatedBill": "Facture"
+    "relatedBill": "Facture",
+    "defaultOrderPrintSections": "Sections d'impression par défaut de la commande",
+    "defaultOrderPrintSectionsDesc": "Choisissez les sections sélectionnées automatiquement lors de l'impression d'une commande",
+    "autoPrintOrderSections": "Imprimer directement les sections par défaut sans boîte de dialogue"
   },
   "billPrint": {
     "title": "Numéro de facture",
@@ -2759,7 +3024,9 @@
     "billNumber": "Facture",
     "fulfillmentType": "Type",
     "user": "Caissier",
-    "customerAddress": "Adresse du client"
+    "customerAddress": "Adresse du client",
+    "deliveryFee": "Frais de livraison",
+    "fixedDiscount": "Remise fixe"
   },
   "inventory": {
     "title": "Inventaire",
@@ -3125,7 +3392,10 @@
     "markDelivered": "Livré",
     "newOrder": "Nouvelle commande!",
     "allSections": "Toutes les sections",
-    "unknownSection": "Section inconnue"
+    "unknownSection": "Section inconnue",
+    "statusChangeFailed": "Échec du changement de statut",
+    "sectionActionFailed": "Échec de l'action sur la section",
+    "autoCompleteFailed": "Échec de la finalisation auto"
   },
   "warehouse": {
     "title": "Entrepôt Principal",
@@ -3485,7 +3755,15 @@
         "permanentDelete": "Suppression définitive",
         "confirmDeleteTitle": "Confirmer la suppression définitive",
         "confirmDeleteMessage": "Êtes-vous sûr de vouloir supprimer définitivement cet employé ? Cette action ne peut pas être annulée.",
-        "cancel": "annulation"
+        "cancel": "annulation",
+        "warningTitle": "Avertissement : les données suivantes seront définitivement supprimées",
+        "deleteAttendance": "Registres de présence",
+        "deleteAdvances": "Avances",
+        "deletePayments": "Paiements",
+        "deleteDeductions": "Déductions",
+        "deleteBonuses": "Primes",
+        "deletePayrolls": "Salaires",
+        "irreversible": "Cette action est irréversible"
       },
       "messages": {
         "loadError": "Échec du chargement des employés",
@@ -3502,16 +3780,22 @@
         "typeRequired": "Veuillez sélectionner un type de recrutement",
         "statusRequired": "Veuillez sélectionner un statut",
         "salaryRequired": "Veuillez saisir le salaire",
-        "wageRequired": "Veuillez entrer le salaire"
+        "wageRequired": "Veuillez entrer le salaire",
+        "deletedRecordsInfo": "{{count}} enregistrements liés à l'employé supprimés"
       },
-      "compensation": "Réparations",
+      "compensation": {
+        "perMonth": "par mois",
+        "perDay": "par jour",
+        "perHour": "par heure"
+      },
       "empty": "Il n'y a pas d'employés",
       "editEmployee": "Modifier les données des employés",
       "address": "l'adresse",
       "personalInfo": "Informations personnelles",
       "employmentInfo": "Données sur l'emploi",
       "wageInCurrency": "Le salaire est en livres",
-      "salaryInCurrency": "Salaire en livres"
+      "salaryInCurrency": "Salaire en livres",
+      "compensationTitle": "Réparations"
     },
     "pendingAdvances": {
       "title": "Demandes d'avance en attente",
@@ -3641,7 +3925,8 @@
       "repaymentMethods": {
         "full": "montant forfaitaire",
         "installments": "Versements mensuels"
-      }
+      },
+      "editAdvance": "Modifier l'avance"
     },
     "payrollHistory": {
       "title": "Registre de paie",
@@ -3738,7 +4023,8 @@
       "deductionType": "Type de remise",
       "deductionReason": "Raison de la réduction...",
       "amountWillBeDeducted": "Le montant sera déduit du salaire du salarié",
-      "editDeduction": "Modifier la déduction"
+      "editDeduction": "Modifier la déduction",
+      "employee": "Employé"
     },
     "bonusManagement": {
       "title": "Gestion des Primes",
@@ -3875,7 +4161,8 @@
           "title": "Déterminez les horaires de présence et de départ pour chaque jour :",
           "day": "aujourd'hui",
           "of": "depuis"
-        }
+        },
+        "datesRequired": "Les dates sont requises"
       },
       "card": {
         "day": "aujourd'hui",
@@ -3904,7 +4191,13 @@
         "deleteError": "Échec de la suppression de l'enregistrement",
         "error": "Échec de l'enregistrement de la participation",
         "daysRequired": "Veuillez sélectionner des jours",
-        "statusRequired": "Veuillez sélectionner un statut"
+        "statusRequired": "Veuillez sélectionner un statut",
+        "timesError": "Heures saisies invalides",
+        "duplicateDates": "Dates en double",
+        "extraDates": "Dates supplémentaires",
+        "allFailed": "Toutes les opérations ont échoué",
+        "unassignedDates": "Les dates suivantes ne sont affectées à aucun groupe : {{dates}}",
+        "partialFailure": "Enregistré, mais {{count}} enregistrements ont échoué"
       },
       "confirmDelete": {
         "title": "Confirmer la suppression",
@@ -3938,7 +4231,10 @@
       "day": "aujourd'hui",
       "groups": "Groupes",
       "group": "Groupe",
-      "selectDaysRequired": "Sélectionnez les jours *"
+      "selectDaysRequired": "Sélectionnez les jours *",
+      "selectDate": "Sélectionner une date",
+      "editAttendance": "Modifier la présence",
+      "excused": "Excusé"
     },
     "payrollSummary": {
       "title": "Relevé de dépenses complet",
@@ -4131,7 +4427,8 @@
         "deletePaymentSuccess": "Le paiement a été supprimé avec succès",
         "deletePaymentError": "Échec de la suppression du lot",
         "updateEmployeeSuccess": "Les données des employés ont été mises à jour avec succès",
-        "updateEmployeeError": "Échec de la mise à jour des données des employés"
+        "updateEmployeeError": "Échec de la mise à jour des données des employés",
+        "noAmountAvailable": "Aucun montant disponible pour le paiement ce mois-ci"
       },
       "confirmDelete": {
         "title": "Confirmer la suppression",
@@ -4378,7 +4675,10 @@
       "empty": {
         "title": "Il n'y a pas de paie",
         "description": "Aucune paie n'a encore été créée"
-      }
+      },
+      "carryOriginal": "Montant initial",
+      "carryDeducted": "Montant déduit",
+      "carryDeductionsTitle": "Déductions reportées"
     }
   },
   "appContext": {
@@ -4650,29 +4950,6 @@
     "common": {
       "mobile": "mobile"
     },
-    "mobile": {
-      "pair": {
-        "title": "Associer le téléphone à l'appareil principal",
-        "desc": "Scannez le code-barres depuis l'écran principal",
-        "scan": "Scanner le code",
-        "or": "ou",
-        "save": "Enregistrer et connecter",
-        "invalid": "URL invalide — ex. http://192.168.1.50:5000",
-        "scanFailed": "Échec du scan — saisissez l'adresse manuellement"
-      },
-      "callDelivery": {
-        "section": "Appels livraison (application mobile uniquement)",
-        "toggle": "Proposer une livraison à l'appel entrant",
-        "hint": "Quand le téléphone sonne et que l'application est ouverte, la création d'une livraison avec le numéro est proposée — vous complétez le reste.",
-        "title": "Appel entrant 📞",
-        "searching": "Recherche des données de l'appelant...",
-        "knownCustomer": "Client enregistré",
-        "unknownCustomer": "Nouveau numéro — sera créé comme nouveau client",
-        "ask": "Créer une nouvelle livraison avec ce numéro ?",
-        "create": "Créer livraison",
-        "ignore": "Ignorer"
-      }
-    },
     "cost": {
       "added": "Dépense ajoutée",
       "updated": "Dépense mise à jour",
@@ -4779,10 +5056,28 @@
     "payroll": {
       "permissionsUpdated": "Autorisations mises à jour",
       "permissionsError": "Échec de la mise à jour"
+    },
+    "callDelivery": {
+      "answerOpening": "📞 Réponse à {{number}} et ouverture de la livraison",
+      "received": "✅ L'appareil principal a reçu la commande",
+      "serverUnreachable": "Impossible de joindre le serveur — vérifiez le réseau",
+      "sendFailed": "Échec de l'envoi vers l'appareil principal",
+      "noAck": "📤 Envoyé sans confirmation du serveur — vérifiez l'appareil principal et le serveur",
+      "sending": "📤 Envoi vers l'appareil principal...",
+      "incomingCall": "📞 Appel entrant de {{number}} — nouvel onglet de livraison"
+    },
+    "printer": {
+      "autoDetected": "Imprimante détectée automatiquement : {{name}}",
+      "multipleFound": "{{count}} imprimantes connectées trouvées, veuillez en choisir une"
+    },
+    "reports": {
+      "loadedWithErrors": "Rapports chargés avec {{count}} erreurs"
     }
   },
   "notificationCenter": {
     "title": "Notifications",
+    "orderLabel": "Commande",
+    "billLabel": "Facture",
     "markAllAsRead": "Marquer tout comme lu",
     "close": "clôture",
     "soundOn": "Jouer du son",
@@ -4979,7 +5274,8 @@
     "NETWORK_ERROR": "Impossible de se connecter au serveur. Assurez-vous que le serveur est en cours d'exécution et que vous disposez d'une connexion Internet.",
     "SERVER_ERROR": "Une erreur de serveur s'est produite. Veuillez réessayer plus tard.",
     "VALIDATION_ERROR": "Les données saisies sont incorrectes.",
-    "UNKNOWN_ERROR": "Une erreur inattendue s'est produite."
+    "UNKNOWN_ERROR": "Une erreur inattendue s'est produite.",
+    "pdfExportFailed": "Échec de l'export PDF"
   },
   "soldItems": {
     "title": "Articles Vendus",
@@ -5244,7 +5540,24 @@
       "print": "Imprimer",
       "pdf": "PDF",
       "action": "QR code"
-    }
+    },
+    "occupiedWarning": {
+      "confirmClose": "Des tables sont occupées. Voulez-vous vraiment fermer ?"
+    },
+    "stayOpen": "Rester",
+    "confirmCloseWithOccupied": "Vraiment fermer l'application ? Les données non enregistrées peuvent être perdues.",
+    "confirmLogoutWithOccupied": "Vraiment se déconnecter ? Les tables resteront occupées.",
+    "confirmCloseWithUnpaid": "Vraiment fermer l'application ? Certaines commandes ne sont pas entièrement payées.",
+    "confirmLogoutWithUnpaid": "Vraiment se déconnecter ? Certaines commandes ne sont pas entièrement payées.",
+    "unpaidDeliveryCount": "Livraison impayée : {{count}}",
+    "unpaidTakeawayCount": "À emporter impayé : {{count}}",
+    "occupiedWarningLogout": "Des tables sont occupées. Les sessions ne seront pas terminées automatiquement.",
+    "occupiedWarningClose": "Des tables sont occupées. Les données non enregistrées peuvent être perdues.",
+    "unpaidOrdersWarning": "Des commandes livraison ou à emporter ne sont pas entièrement payées.",
+    "occupiedTablesWarning": "Attention : tables occupées",
+    "unpaidOrdersTitle": "Attention : commandes impayées",
+    "occupiedTablesInfo": "Astuce : fermez d'abord les tables occupées depuis la page Tables, puis déconnectez-vous.",
+    "occupiedTablesInfoClose": "Astuce : réglez d'abord les tables occupées depuis la page Tables, puis fermez l'application."
   },
   "billCard": {
     "actions": "Actions",
@@ -5386,7 +5699,8 @@
     "pendingBadge": "En attente",
     "accept": "Accepter",
     "edit": "Modifier",
-    "reject": "Refuser"
+    "reject": "Refuser",
+    "newRequest": "Nouvelle commande client"
   },
   "payment": {
     "amountsSection": "Montants",
@@ -5614,6 +5928,7 @@
       "searchFailed": "Échec de recherche",
       "phoneAddressRequired": "Téléphone et adresse requis",
       "collectedSuccess": "Encaissé",
+      "collectFailed": "Échec d'encaissement",
       "invalidAmount": "Montant invalide",
       "discountFailed": "Échec de la remise",
       "openBillFailed": "Ouverture impossible",
@@ -5751,5 +6066,438 @@
       "confirm": "Clôturer",
       "cancel": "Annuler"
     }
+  },
+  "filterControls": {
+    "title": "Options de filtre",
+    "tabPeriod": "Période",
+    "tabDaily": "Quotidien",
+    "tabMonthly": "Mensuel",
+    "tabYearly": "Annuel",
+    "periodToday": "Aujourd'hui",
+    "periodYesterday": "Hier",
+    "periodLast7": "7 derniers jours",
+    "periodThisMonth": "Ce mois-ci",
+    "periodThisYear": "Cette année",
+    "selectDate": "Choisir une date",
+    "month": "Mois",
+    "year": "Année",
+    "dateRange": "Période : {{dateRangeLabel}}"
+  },
+  "mobile": {
+    "pair": {
+      "title": "Associer le téléphone à l'appareil principal",
+      "desc": "Scannez le code-barres depuis l'écran principal",
+      "scan": "Scanner le code",
+      "or": "ou",
+      "save": "Enregistrer et connecter",
+      "invalid": "URL invalide — ex. http://192.168.1.50:5000",
+      "scanFailed": "Échec du scan — saisissez l'adresse manuellement",
+      "unreachable": "Serveur injoignable — vérifiez le Wi-Fi, le port 5000 et que le programme principal tourne",
+      "blocked": "Le serveur répond mais refuse la connexion — redémarrez le programme principal puis réessayez",
+      "cameraDenied": "Permission caméra refusée — activez-la dans les réglages puis réessayez",
+      "noPlayServices": "Scanner indisponible (services Google/internet) — saisissez l'adresse manuellement"
+    },
+    "callDelivery": {
+      "section": "Appels livraison (application mobile uniquement)",
+      "toggle": "Alerte de création de livraison à l'appel entrant",
+      "hint": "Quand le téléphone sonne et que l'application est ouverte, la création d'une livraison avec le numéro est proposée — vous complétez le reste.",
+      "searching": "Recherche des données de l’appelant...",
+      "knownCustomer": "Client enregistré",
+      "unknownCustomer": "Nouveau numéro — sera enregistré comme nouveau client",
+      "title": "Appel entrant 📞",
+      "ask": "Créer une nouvelle livraison avec ce numéro ?",
+      "create": "Créer livraison",
+      "ignore": "Ignorer",
+      "persistentProtection": "🛡️ Protection permanente : fonctionne même après avoir balayé l'application (service de premier plan + alerte plein écran). Elle ne s'arrête qu'avec ce commutateur.",
+      "rationaleTitle": "📋 Pourquoi l'application a-t-elle besoin de ces autorisations ?",
+      "rationalePhone": "• Téléphone : uniquement pour détecter le moment de la sonnerie.",
+      "rationaleCallLog": "• Journal des appels : pour lire le numéro de l'appelant et le proposer dans la livraison.",
+      "rationaleAnswer": "• Répondre aux appels : pour répondre automatiquement au clic sur « Créer une livraison ».",
+      "rationaleNotifications": "• Notifications : alerte plein écran et réveil de l'écran verrouillé.",
+      "rationaleNoRecording": "Aucun enregistrement ni écoute — le numéro sert uniquement à remplir la commande.",
+      "acceptRationale": "Compris — demander les autorisations et activer l'alerte",
+      "permPhone": "📞 Autorisation téléphone (sonnerie)",
+      "permCallLog": "📒 Autorisation journal d'appels (numéro de l'appelant)",
+      "permAnswer": "📲 Autorisation de réponse automatique (répondre à la création)",
+      "permNotifications": "🔔 Autorisation notifications (alerte et écran verrouillé)",
+      "request": "Demander",
+      "granted": "✅ Accordée",
+      "unsupportedVersion": "📵 Non prise en charge (Android 8 minimum)",
+      "notRequested": "⏳ Non demandée",
+      "denied": "❌ Refusée",
+      "extrasTitle": "⚙️ Réglages auxiliaires (facultatifs)",
+      "batteryLabel": "🔋 Batterie sans restriction",
+      "batteryUnrestricted": "✅ Activée",
+      "batteryRestricted": "⏳ Restreinte",
+      "requestBattery": "Demander la batterie sans restriction",
+      "overlayLabel": "🪟 Affichage par-dessus les autres applications",
+      "overlayGranted": "✅ Accordé",
+      "overlayNotGranted": "⏳ Non accordé",
+      "grantOverlay": "Accorder l'affichage par-dessus les applications",
+      "openSettings": "⚙️ Ouvrir les paramètres de l'application pour accorder l'autorisation refusée",
+      "testNow": "📞 Tester l'alerte maintenant",
+      "status": {
+        "nativeMissing": "❌ Module natif introuvable — réinstallez le dernier APK",
+        "activating": "⏳ Activation de l'écouteur d'appels...",
+        "active": "✅ Écouteur d'appels actif",
+        "failed": "❌ Échec de l'activation : {{reason}}",
+        "requestingPermission": "⏳ Demande d'autorisation ({{alias}})...",
+        "permissionGranted": "✅ Autorisation accordée ({{alias}})",
+        "permissionDenied": "⚠️ La boîte de dialogue système n'est pas apparue ou a été refusée — autorisation définitivement refusée : utilisez le bouton des paramètres ci-dessous",
+        "testSent": "📞 Appel de test envoyé — si la fenêtre apparaît, la chaîne fonctionne et le problème vient de la réception réseau native",
+        "testFailed": "❌ Impossible d'envoyer le test"
+      },
+      "diag": {
+        "channelOk": "Canal : 🟢 connecté {{when}}\n",
+        "channelFail": "Canal : 🔴 {{msg}} {{when}}\n",
+        "failed": "échec",
+        "lastActivation": "Dernière activation : {{status}} {{reason}} {{when}}\n",
+        "lastSend": "Dernier envoi : {{type}} {{state}} {{when}}\n",
+        "connected": "✅ connecté",
+        "disconnected": "❌ déconnecté",
+        "lastSystemEvent": "Dernier événement système : {{state}} {{number}} {{when}}",
+        "noEvents": "Aucun événement pour l'instant — activez le commutateur puis appelez le téléphone"
+      }
+    }
+  },
+  "serverConnection": {
+    "title": "Connexion au serveur",
+    "desc": "À quelle adresse l’application doit-elle se connecter ? Utilisez l’adresse du serveur sur le même Wi-Fi.",
+    "current": "Serveur actuel",
+    "newUrl": "Adresse du serveur",
+    "save": "Enregistrer et recharger",
+    "test": "Tester",
+    "testing": "Test en cours...",
+    "testOk": "Serveur joignable",
+    "testFail": "Serveur injoignable",
+    "testTimeout": "Pas de réponse (vérifiez l’adresse et le Wi-Fi)",
+    "reset": "Retour à l’automatique"
+  },
+  "notifPrefs": {
+    "title": "Notifications utilisateur",
+    "save": "Enregistrer",
+    "saved": "Paramètres de notification enregistrés",
+    "loadError": "Impossible de charger les paramètres de notification",
+    "toastTitle": "Alertes instantanées par type",
+    "otherTitle": "Autres",
+    "sound": "Son",
+    "kitchenAlarm": "Alarme cuisine",
+    "smartAlerts": "Alertes intelligentes (table inactive)",
+    "selfTitle": "Mes notifications",
+    "selfDesc": "Vos préférences d'alertes, de son et d'alarme cuisine — vous suivent sur tout appareil",
+    "kinds": {
+      "order": "Commandes",
+      "bill": "Factures",
+      "session": "Sessions",
+      "table": "Tables",
+      "inventory": "Stock",
+      "system": "Système"
+    }
+  },
+  "smartCfg": {
+    "title": "Alertes intelligentes",
+    "desc": "Alerte table occupée inactive — pour tout l’établissement",
+    "minutes": "Minutes avant l’alerte",
+    "excludeActive": "Exclure les tables avec sessions actives"
+  },
+  "updateBanner": {
+    "title": "Une nouvelle version est disponible",
+    "message": "Terminez votre tâche en cours, puis appuyez sur actualiser pour charger la dernière version. Vos données ne sont pas affectées.",
+    "refresh": "Actualiser",
+    "later": "Plus tard",
+    "newerVersion": "Une version plus récente ({{version}}) est disponible sur {{device}}",
+    "downloading": "Téléchargement...",
+    "download": "Télécharger",
+    "downloadFailed": "Impossible de télécharger la mise à jour",
+    "connectionError": "Impossible de se connecter au serveur",
+    "dismiss": "Masquer"
+  },
+  "exitBackup": {
+    "quitTitle": "Fermer le programme ?",
+    "logoutTitle": "Se déconnecter ?",
+    "quitAsk": "Créer une sauvegarde de la base de données avant de fermer ?",
+    "logoutAsk": "Créer une sauvegarde avant de se déconnecter ?",
+    "backupQuit": "Sauvegarder et fermer",
+    "backupLogout": "Sauvegarder et se déconnecter",
+    "quitNoBackup": "Fermer sans sauvegarde",
+    "logoutNoBackup": "Se déconnecter sans sauvegarde",
+    "occupiedWarn": "Attention : des tables sont occupées ou des sessions sont actives.",
+    "working": "Création de la sauvegarde...",
+    "creating": "💾 Création d'une sauvegarde avant la fermeture...",
+    "saved": "✅ Sauvegarde enregistrée{{file}}",
+    "unknownFailure": "Échec inconnu",
+    "noServer": "Impossible de joindre le serveur",
+    "cancel": "Annuler",
+    "remember": "Toujours mémoriser mon choix",
+    "ph": {
+      "scan": "Analyse de la base de données...",
+      "dump": "Copie des données...",
+      "encode": "Préparation du fichier...",
+      "compress": "Compression de la sauvegarde...",
+      "write": "Enregistrement du fichier...",
+      "verify": "Vérification de l'intégrité...",
+      "copy": "Sauvegarde secondaire...",
+      "done": "Terminé",
+      "error": "Erreur"
+    }
+  },
+  "exitConfirm": {
+    "closeBtn": "Annuler et rester",
+    "blockersTitle": "Attention : des éléments sont en attente — vérifiez-les avant de continuer.",
+    "cancelBackup": "Annuler la sauvegarde et rester"
+  },
+  "app": {
+    "closeApp": "Fermer l'application"
+  },
+  "bills": {
+    "sessionPaidOk": "Session payée avec succès",
+    "payError": "Échec de l'encaissement de la facture",
+    "paidOk": "Facture encaissée intégralement",
+    "deleted": "Facture supprimée",
+    "deleteError": "Échec de la suppression de la facture",
+    "prepFailed": "Échec de l'impression de préparation",
+    "noSections": "Aucune section correspondante",
+    "prepSent": "Préparation envoyée à l'imprimante",
+    "moved": "Facture déplacée",
+    "moveFailed": "Échec du déplacement de la facture",
+    "noPhone": "Aucun numéro de téléphone",
+    "waBill": "Facture",
+    "cNet": "Net",
+    "cPaid": "Payé",
+    "cRem": "Restant",
+    "loadError": "Échec du chargement des factures",
+    "typeTakeaway": "À emporter",
+    "typeDelivery": "Livraison",
+    "typeDineIn": "Table",
+    "stPaid": "Payée",
+    "stPartial": "Partielle",
+    "stCancelled": "Annulée",
+    "stOverdue": "En retard",
+    "stDraft": "Non entièrement payée",
+    "printError": "Échec de l'impression de la facture",
+    "exported": "Relevé exporté",
+    "exportError": "Échec de l'export",
+    "title": "Factures",
+    "sumCount": "factures",
+    "sumTotal": "Net",
+    "sumPaid": "Payé",
+    "sumRem": "Restant",
+    "cBill": "Facture",
+    "cType": "Type",
+    "cCustomer": "Client",
+    "cBefore": "Avant remise",
+    "cDisc": "Remise",
+    "cStatus": "Statut",
+    "cDate": "Date",
+    "fAll": "Toutes",
+    "subtitle": "Toutes les factures de l'établissement : tables, à emporter et livraison",
+    "export": "Exporter",
+    "printList": "Imprimer le relevé",
+    "refresh": "Actualiser",
+    "searchPh": "Rechercher par n° de facture, nom/téléphone du client ou adresse...",
+    "reset": "Réinitialiser",
+    "type": "Type",
+    "sort": "Tri",
+    "newest": "Plus récentes",
+    "oldest": "Plus anciennes",
+    "status": "Statut",
+    "from": "Du",
+    "to": "Au",
+    "sumBefore": "Avant remise",
+    "sumDisc": "Remise",
+    "cTable": "Table",
+    "cItems": "Articles",
+    "cActions": "Actions",
+    "loading": "Chargement...",
+    "empty": "Aucune facture correspondante",
+    "edit": "Modifier",
+    "print": "Imprimer",
+    "payFull": "Payer la facture intégralement",
+    "delete": "Supprimer",
+    "pageOf": "Page",
+    "of": "sur",
+    "totalBills": "Total",
+    "cFee": "Frais de livraison",
+    "items": "Articles",
+    "noItems": "Aucun article",
+    "move": "Déplacer",
+    "payItems": "Payer des articles",
+    "whatsapp": "WhatsApp",
+    "prep": "Préparation",
+    "delTitle": "Supprimer la facture ?",
+    "delWarn": "La suppression est irréversible",
+    "cancel": "Annuler",
+    "confirmDel": "Confirmer la suppression",
+    "payTitle": "Encaisser la facture intégralement ?",
+    "confirmPay": "Confirmer l'encaissement"
+  },
+  "customers": {
+    "loadError": "Échec du chargement des clients",
+    "phoneRequired": "Le numéro de téléphone est requis",
+    "phoneInvalid": "Numéro de téléphone invalide",
+    "updatedOk": "Client mis à jour",
+    "addedOk": "Client ajouté",
+    "saveError": "Échec de l'enregistrement",
+    "deletedOk": "Client supprimé",
+    "deleteError": "Échec de la suppression",
+    "exportEmpty": "Aucun client à exporter",
+    "exportFileBase": "liste-clients",
+    "exportedOk": "{{total}} clients exportés",
+    "exportError": "Échec de l'export de la liste des clients",
+    "title": "Clients",
+    "subtitle": "Annuaire des clients et statistiques de commandes",
+    "exportPdfHint": "Exporter la liste des clients actuelle en PDF",
+    "exporting": "Export en cours…",
+    "exportPdf": "Exporter PDF",
+    "exportExcelHint": "Exporter la liste des clients actuelle en Excel",
+    "exportExcel": "Exporter Excel",
+    "add": "Nouveau client",
+    "sumCustomers": "clients",
+    "sumOrders": "commandes",
+    "sumRevenue": "Dépenses totales",
+    "sumAvg": "Commande moyenne",
+    "searchPh": "Rechercher par nom, téléphone ou adresse...",
+    "cCustomer": "Client",
+    "cAddress": "Adresse",
+    "cOrders": "Commandes",
+    "cTotal": "Dépenses totales",
+    "cAvg": "Moyenne",
+    "cLast": "Dernière commande",
+    "cActions": "Actions",
+    "edit": "Modifier",
+    "delete": "Supprimer",
+    "noResults": "Aucun client",
+    "prev": "Précédent",
+    "pageOf": "Page {{page}} sur {{pages}}",
+    "next": "Suivant",
+    "editTitle": "Modifier le client",
+    "addTitle": "Nouveau client",
+    "fName": "Nom",
+    "fNamePh": "Nom du client",
+    "fPhone": "Numéro de téléphone",
+    "fPhonePh": "01xxxxxxxxx",
+    "fAddress": "Adresse",
+    "fAddressPh": "Adresse",
+    "cancel": "Annuler",
+    "save": "Enregistrer",
+    "delTitle": "Supprimer le client ?",
+    "delHint": "Seul l'enregistrement est supprimé ; les factures ne sont pas affectées"
+  },
+  "activity": {
+    "updatedGeneric": "Données mises à jour",
+    "order": {
+      "created": "Nouvelle commande {{number}}",
+      "updated": "Commande {{number}} modifiée",
+      "deleted": "Commande {{number}} supprimée",
+      "ready": "Commande {{number}} prête à être servie",
+      "delivered": "Commande {{number}} livrée",
+      "transferred": "Commande {{number}} déplacée de la table {{from}} à la table {{table}}"
+    },
+    "bill": {
+      "created": "Nouvelle facture {{number}}",
+      "updated": "Facture {{number}} modifiée",
+      "deleted": "Facture {{number}} supprimée",
+      "paid": "Facture {{number}} payée intégralement",
+      "partial": "Paiement partiel de la facture {{number}}",
+      "transferred": "Facture {{number}} déplacée de la table {{from}} à la table {{table}}"
+    },
+    "session": {
+      "started": "Session démarrée sur {{device}}",
+      "ended": "Session terminée sur {{device}}",
+      "updated": "Session modifiée sur {{device}}"
+    },
+    "table": {
+      "created": "Table {{number}} ajoutée",
+      "updated": "Table {{number}} modifiée",
+      "deleted": "Table {{number}} supprimée"
+    },
+    "tableWord": "Table",
+    "billWord": "Facture",
+    "phoneTag": "Téléphone",
+    "fulfill": {
+      "dine_in": "Table",
+      "takeaway": "À emporter",
+      "delivery": "Livraison"
+    }
+  },
+  "lan": {
+    "otherDevice": "Un autre appareil",
+    "peerJoined": "Appareil connecté : {{name}} ({{ip}}) — synchronisation en temps réel",
+    "peerLeft": "Appareil déconnecté : {{name}} ({{ip}}) — vos données sont en sécurité sur cet appareil",
+    "peersTitle": "Appareils connectés via le réseau local ({{count}}) :",
+    "noPeers": "Aucun autre appareil sur le réseau local — connectez un câble Ethernet entre les deux appareils",
+    "connected": "LAN : connecté • {{label}} ({{ip}})",
+    "oneDevice": "1 appareil",
+    "manyDevices": "{{count}} appareils",
+    "disconnected": "LAN : déconnecté"
+  },
+  "layout": {
+    "fullscreen": "Plein écran",
+    "exitFullscreen": "Quitter le plein écran",
+    "backupFailed": "Échec de la sauvegarde",
+    "showSidebar": "Afficher la barre latérale",
+    "hideSidebar": "Masquer la barre latérale"
+  },
+  "protectedRoute": {
+    "noAccessTitle": "Vous n'avez pas accès",
+    "noAccessDesc": "Cette page est réservée à un autre compte. Contactez l'administrateur pour obtenir l'accès."
+  },
+  "callDelivery": {
+    "searchingCustomer": "Recherche du client..."
+  },
+  "connectionStatus": {
+    "offlineBadge": "Pas de connexion Internet",
+    "offlineTitle": "Connexion Internet perdue",
+    "offlineDesc": "Il n'y a pas de connexion Internet. Veuillez vérifier votre réseau.",
+    "waiting": "En attente du retour de la connexion...",
+    "lastCheck": "Dernière vérification : {{time}}"
+  },
+  "errorBoundary": {
+    "chunkTitle": "L'application doit être mise à jour",
+    "genericTitle": "Désolé, une erreur inattendue s'est produite",
+    "chunkDesc": "Une nouvelle version a été publiée pendant que vous utilisiez la version actuelle. Appuyez sur « Mettre à jour maintenant » pour charger la dernière version — vos données sont enregistrées sur le serveur et ne seront pas affectées.",
+    "genericDesc": "Nous sommes désolés pour ce désagrément. Une erreur s'est produite et nous n'avons pas pu la traiter. Veuillez recharger la page ou revenir à l'accueil.",
+    "noCache": "Vous n'avez pas besoin de vider le cache ni de supprimer des données.",
+    "devDetails": "Détails de l'erreur (mode développement) :",
+    "updateNow": "Mettre à jour maintenant",
+    "reloadPage": "Recharger la page",
+    "goHome": "Accueil",
+    "errorCode": "Code d'erreur :",
+    "version": "Version :",
+    "copied": "Détails copiés",
+    "copyDetails": "Copier les détails de l'erreur pour le support",
+    "supportHint": "Si le problème persiste, envoyez le code d'erreur ci-dessus au support technique."
+  },
+  "syncStatus": {
+    "timeSync": "Synchroniser l'heure automatiquement",
+    "timePinned": "Cet appareil est épinglé comme source de temps 📌",
+    "timeUnpinned": "Épinglage annulé — élection automatique rétablie",
+    "done": "Terminé",
+    "failed": "Échec",
+    "pinTimeSource": "Faire de cet appareil la source de temps",
+    "unpinTimeSource": "Source de temps (désépingler)",
+    "noPeers": "Aucun appareil connecté — branchez un câble Ethernet",
+    "device": "Appareil",
+    "clockOffset": "Décalage d'horloge",
+    "identical": "Identiques ✓",
+    "clockMismatch": "Les horloges diffèrent — unifiez le fuseau horaire, puis lancez le script de synchronisation LAN",
+    "deviceId": "ID de l'appareil",
+    "time": "Heure",
+    "dbTitle": "Atlas / local",
+    "local": "Local",
+    "worker": "Worker",
+    "success": "Réussis",
+    "failedCount": "Échecs",
+    "queueTitle": "File d'attente",
+    "pending": "En attente",
+    "lag": "Retard",
+    "max": "Max",
+    "backupTitle": "Sauvegarde",
+    "last": "Dernière",
+    "file": "Fichier",
+    "docs": "Documents",
+    "healthTitle": "État",
+    "queueLagging": "File en retard",
+    "workerRunning": "Worker actif"
   }
 }

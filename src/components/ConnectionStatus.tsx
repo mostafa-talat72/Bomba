@@ -1,12 +1,15 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { WifiOff, AlertCircle, RefreshCw } from 'lucide-react';
 import { HEALTH_CHECK_URL } from '../services/api';
+import { getLocaleFromLanguage } from '../utils/localeMapper';
 
 interface ConnectionStatusProps {
   onRetry?: () => void;
 }
 
 export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({ onRetry }) => {
+  const { t, i18n } = useTranslation();
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [serverStatus, setServerStatus] = useState<'online' | 'offline' | 'checking'>('online');
   const [showOfflineModal, setShowOfflineModal] = useState(false);
@@ -102,7 +105,7 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({ onRetry }) =
         <div className="fixed top-4 left-4 z-50 flex items-center gap-2 bg-red-500 text-white px-4 py-2 rounded-lg shadow-lg animate-pulse">
           <WifiOff className="w-5 h-5" />
           <span className="text-sm font-medium">
-            لا يوجد اتصال بالإنترنت
+            {t('connectionStatus.offlineBadge')}
           </span>
         </div>
       );
@@ -126,22 +129,22 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({ onRetry }) =
 
           {/* العنوان */}
           <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-3">
-            انقطع الاتصال بالإنترنت
+            {t('connectionStatus.offlineTitle')}
           </h2>
 
           {/* الوصف */}
           <p className="text-gray-600 dark:text-gray-300 mb-6 leading-relaxed">
-            لا يوجد اتصال بالإنترنت. يرجى التحقق من اتصالك بالشبكة.
+            {t('connectionStatus.offlineDesc')}
           </p>
 
           {/* حالة الفحص */}
           <div className="bg-gray-50 dark:bg-gray-700 rounded-lg p-4 mb-6">
             <div className="flex items-center justify-center gap-2 text-sm text-gray-600 dark:text-gray-300">
               <RefreshCw className="w-4 h-4 animate-spin" />
-              <span>في انتظار عودة الاتصال...</span>
+              <span>{t('connectionStatus.waiting')}</span>
             </div>
             <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-              آخر فحص: {lastChecked.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              {t('connectionStatus.lastCheck', { time: lastChecked.toLocaleTimeString(getLocaleFromLanguage(i18n.language), { hour: '2-digit', minute: '2-digit', second: '2-digit' }) })}
             </div>
           </div>
 
@@ -155,13 +158,13 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({ onRetry }) =
               className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-orange-600 hover:bg-orange-700 text-white rounded-lg font-medium transition-colors"
             >
               <RefreshCw className="w-5 h-5" />
-              إعادة المحاولة
+              {t('common.retry')}
             </button>
             <button
               onClick={() => window.location.reload()}
               className="flex-1 px-6 py-3 bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-200 rounded-lg font-medium transition-colors"
             >
-              إعادة تحميل
+              {t('common.reload')}
             </button>
           </div>
         </div>

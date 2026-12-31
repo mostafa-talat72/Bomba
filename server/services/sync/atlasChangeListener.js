@@ -1,5 +1,5 @@
 import Logger from '../../middleware/logger.js';
-import syncConfig from '../../config/syncConfig.js';
+import syncConfig, { INTERNAL_COLLECTIONS } from '../../config/syncConfig.js';
 import ResumeTokenStorage from './resumeTokenStorage.js';
 
 /**
@@ -114,8 +114,8 @@ class AtlasChangeListener {
             // Build pipeline to filter excluded collections
             const pipeline = [];
             
-            // Always exclude internal sync metadata collections
-            const internalCollections = ['_sync_metadata', '_sync_tokens'];
+            // Always exclude internal sync metadata and local-only collections
+            const internalCollections = ['_sync_metadata', '_sync_tokens', ...INTERNAL_COLLECTIONS];
             const allExcludedCollections = [...this.excludedCollections, ...internalCollections];
             
             if (allExcludedCollections.length > 0) {
@@ -777,8 +777,8 @@ class AtlasChangeListener {
                 }
             }
 
-            // Update the exclusion list
-            this.excludedCollections = collections;
+            // Update the exclusion list (local-only collections can never be removed)
+            this.excludedCollections = [...new Set([...INTERNAL_COLLECTIONS, ...collections])];
 
             Logger.info(`[AtlasChangeListener] Updated excluded collections: ${collections.join(', ') || 'none'}`);
 

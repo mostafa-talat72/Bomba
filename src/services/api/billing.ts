@@ -2,7 +2,23 @@ import { apiClient } from './client';
 import { getCachedBill, setCachedBill } from './client';
 import type { ApiResponse, Bill, PayForItemsRequest, Payment } from './types';
 
-async function getBills(params?: { status?: string; table?: string; page?: number; limit?: number; customerName?: string; q?: string; all?: boolean; fresh?: boolean; fulfillmentType?: 'dine_in' | 'takeaway' | 'delivery'; mode?: 'list'; startDate?: string; endDate?: string; sort?: 'newest' | 'oldest' }): Promise<ApiResponse<Bill[]>> {
+/**
+ * مفتاح منع تكرار الدفع. يُولَّد مرة لكل محاولة دفع؛ إذا أعاد المستخدم
+ * المحاولة بسبب انقطاع الشبكة فعليه تمرير نفس المفتاح لمنع ازدواج الدفعة.
+ */
+function newIdempotencyKey(): string {
+  const cryptoObj = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (cryptoObj?.randomUUID) {
+    try {
+      return cryptoObj.randomUUID();
+    } catch {
+      // بعض بيئات WebView القديمة ترفع استثناءً — نكمل بالبديل.
+    }
+  }
+  return `idem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function getBills(params?: { status?: string; table?: string; page?: number; limit?: number; customerName?: string; q?: string; all?: boolean; fresh?: boolean; fulfillmentType?: 'dine_in' | 'takeaway' | 'delivery'; mode?: 'list'; startDate?: string; endDate?: string; sort?: 'newest' | 'oldest'; menuSectionIds?: string; menuCategoryIds?: string; menuItemIds?: string }): Promise<ApiResponse<Bill[]>> {
   const searchParams = new URLSearchParams();
   if (params) {
     Object.entries(params).forEach(([key, value]) => {
@@ -37,7 +53,7 @@ export interface BillsTotals {
 }
 
 // إجماليات الفترة كاملة من السيرفر (بلا سقف ترقيم) — نفس فلاتر القائمة
-async function getBillsTotals(params?: { status?: string; q?: string; all?: boolean; fulfillmentType?: 'dine_in' | 'takeaway' | 'delivery'; startDate?: string; endDate?: string }): Promise<ApiResponse & { totals?: BillsTotals }> {
+async function getBillsTotals(params?: { status?: string; q?: string; all?: boolean; fulfillmentType?: 'dine_in' | 'takeaway' | 'delivery'; startDate?: string; endDate?: string; menuSectionIds?: string; menuCategoryIds?: string; menuItemIds?: string }): Promise<ApiResponse & { totals?: BillsTotals }> {
   const searchParams = new URLSearchParams();
   if (params) {
     Object.entries(params).forEach(([key, value]) => {
@@ -131,10 +147,14 @@ async function addPayment(id: string, paymentData: {
   method: 'cash' | 'card' | 'transfer' | 'e_wallet';
   reference?: string;
   drawer?: 'cashier' | 'hall' | 'takeaway' | 'delivery' | 'safe';
+  idempotencyKey?: string;
 }): Promise<ApiResponse<Bill>> {
   const response = await apiClient.request<Bill>(`/billing/${id}/payment`, {
     method: 'POST',
-    body: JSON.stringify(paymentData),
+    body: JSON.stringify({
+      ...paymentData,
+      idempotencyKey: paymentData.idempotencyKey || newIdempotencyKey(),
+    }),
   });
   if (response.success && response.data) {
     response.data = apiClient.normalizeData(response.data);
@@ -151,10 +171,14 @@ async function updatePayment(id: string, paymentData: {
   method?: 'cash' | 'card' | 'transfer' | 'e_wallet';
   reference?: string;
   drawer?: 'cashier' | 'hall' | 'takeaway' | 'delivery' | 'safe';
+  idempotencyKey?: string;
 }): Promise<ApiResponse<Bill>> {
   const response = await apiClient.request<Bill>(`/billing/${id}/payment`, {
     method: 'PUT',
-    body: JSON.stringify(paymentData),
+    body: JSON.stringify({
+      ...paymentData,
+      idempotencyKey: paymentData.idempotencyKey || newIdempotencyKey(),
+    }),
   });
   if (response.success && response.data) {
     response.data = apiClient.normalizeData(response.data);
@@ -235,10 +259,14 @@ async function addPartialPayment(id: string, paymentData: {
   }>;
   paymentMethod: 'cash' | 'card' | 'transfer' | 'e_wallet';
   drawer?: 'cashier' | 'hall' | 'takeaway' | 'delivery' | 'safe';
+  idempotencyKey?: string;
 }): Promise<ApiResponse<Bill>> {
   const response = await apiClient.request<Bill>(`/billing/${id}/partial-payment`, {
     method: 'POST',
-    body: JSON.stringify(paymentData),
+    body: JSON.stringify({
+      ...paymentData,
+      idempotencyKey: paymentData.idempotencyKey || newIdempotencyKey(),
+    }),
   });
   if (response.success && response.data) {
     response.data = apiClient.normalizeData(response.data);
@@ -292,10 +320,14 @@ async function addPartialPaymentAggregated(id: string, paymentData: {
   }>;
   paymentMethod: 'cash' | 'card' | 'transfer' | 'e_wallet';
   drawer?: 'cashier' | 'hall' | 'takeaway' | 'delivery' | 'safe';
+  idempotencyKey?: string;
 }): Promise<ApiResponse<Bill>> {
   const response = await apiClient.request<Bill>(`/billing/${id}/partial-payment-aggregated`, {
     method: 'POST',
-    body: JSON.stringify(paymentData),
+    body: JSON.stringify({
+      ...paymentData,
+      idempotencyKey: paymentData.idempotencyKey || newIdempotencyKey(),
+    }),
   });
   if (response.success && response.data) {
     response.data = apiClient.normalizeData(response.data);
@@ -352,7 +384,10 @@ async function updateBillAggregatedItems(id: string, data: {
 async function payForItems(id: string, paymentData: PayForItemsRequest): Promise<ApiResponse<Bill>> {
   const response = await apiClient.request<Bill>(`/billing/${id}/pay-items`, {
     method: 'POST',
-    body: JSON.stringify(paymentData),
+    body: JSON.stringify({
+      ...paymentData,
+      idempotencyKey: paymentData.idempotencyKey || newIdempotencyKey(),
+    }),
   });
   if (response.success && response.data) {
     response.data = apiClient.normalizeData(response.data);
@@ -366,10 +401,14 @@ async function paySessionPartial(id: string, paymentData: {
   amount: number;
   paymentMethod: 'cash' | 'card' | 'transfer' | 'e_wallet';
   drawer?: 'cashier' | 'hall' | 'takeaway' | 'delivery' | 'safe';
+  idempotencyKey?: string;
 }): Promise<ApiResponse<Bill>> {
   const response = await apiClient.request<Bill>(`/billing/${id}/pay-session-partial`, {
     method: 'POST',
-    body: JSON.stringify(paymentData),
+    body: JSON.stringify({
+      ...paymentData,
+      idempotencyKey: paymentData.idempotencyKey || newIdempotencyKey(),
+    }),
   });
   if (response.success && response.data) {
     response.data = apiClient.normalizeData(response.data);

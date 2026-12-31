@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { clearFreshPrintSettingsCache } from '../utils/freshPrintSettings';
 import { clearBillPrintCaches } from '../utils/printBill';
 import { getInstanceId, clearInstanceIdCache } from '../utils/instanceId';
+import { safeGetJSON } from '../utils/safeStorage';
 import { useTranslation } from 'react-i18next';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
@@ -417,6 +418,19 @@ const MaintenanceTabContent: FC<MaintenanceTabProps> = ({ canAccess, generalSett
     } catch {}
     setConfirmRegen(false);
   };
+  // هوية جهاز السيرفر المتصل — مسار النسخ خاص به (كل آلة وأقسامها)
+  const [backupDevice, setBackupDevice] = useState('');
+  useEffect(() => {
+    (async () => {
+      try {
+        const res: any = await api.getBackupSettings();
+        const d = res?.data?.device;
+        if (d && (d.hostname || d.serverId)) {
+          setBackupDevice(`${d.hostname || ''} ${String(d.serverId || '').slice(0, 18)}`.trim());
+        }
+      } catch {}
+    })();
+  }, []);
   return (
     <>
                     {/* Backup settings (owner/admins only) */}
@@ -425,6 +439,10 @@ const MaintenanceTabContent: FC<MaintenanceTabProps> = ({ canAccess, generalSett
                       <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                         {t('settings.backupMsg.pathLabel')}
                       </label>
+                      <div className="rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 px-3 py-2 mb-2 text-xs text-blue-800 dark:text-blue-200">
+                        🖥️ {t('settings.backupUi.perDeviceNote', 'هذا المسار خاص بهذا الجهاز الخادم فقط — كل آلة تُضبط على حدة حسب أقسامها.')}
+                        {backupDevice ? <span className="block font-mono mt-0.5" dir="ltr">{backupDevice}</span> : null}
+                      </div>
                       <div className="flex space-x-2 space-x-reverse">
                         <input
                           type="text"
@@ -714,6 +732,14 @@ const Settings: FC = () => {
   const { t } = useTranslation();
   const { currentLanguage, isRTL, changeLanguage } = useLanguage();
   const { isDarkMode, toggleDarkMode, setTheme } = useTheme();
+
+  const languageDisplayName = (code: string, fallback: string) => {
+    try {
+      return new Intl.DisplayNames([currentLanguage], { type: 'language' }).of(code) || fallback;
+    } catch {
+      return fallback;
+    }
+  };
   const { refreshOrganizationSettings, setCurrency, setTimezone } = useOrganization();
   const folderInputRef = useRef<HTMLInputElement>(null);
 
@@ -1898,7 +1924,7 @@ printSettings: {
   const saveDevicePrinter = async (printerPath: string, printerName: string) => {
     try {
       const deviceId = localStorage.getItem('deviceId') || 'default';
-      const userId = (JSON.parse(localStorage.getItem('user') || '{}')?._id) || 'anon';
+      const userId = (safeGetJSON<any>('user', {})?._id) || 'anon';
       localStorage.setItem(`printer_${deviceId}_${userId}`, JSON.stringify({ printerPath, printerName, lastUsed: Date.now() }));
       const response = await api.saveDevicePrinter({ printerPath, printerName, deviceId });
       if (response.success) {
@@ -1959,7 +1985,7 @@ printSettings: {
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700">
           {/* Tabs */}
           <div className="border-b border-gray-200 dark:border-gray-700">
-              <nav className="flex gap-1 sm:gap-2 md:gap-6 px-2 sm:px-6 mb-2 sm:mb-4 overflow-x-auto" aria-label="Tabs">
+              <nav className="flex gap-1 sm:gap-2 md:gap-6 px-2 sm:px-6 mb-2 sm:mb-4 overflow-x-auto" aria-label={t('settings.tabsLabel')}>
               {tabs.map((tab) => {
                 const Icon = tab.icon;
                 return (
@@ -2203,11 +2229,14 @@ printSettings: {
                         onChange={(e) => setGeneralSettings({ ...generalSettings, language: e.target.value })}
                         className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
                       >
-                        {WORLD_LANGUAGES.map((lang) => (
-                          <option key={lang.code} value={lang.code}>
-                            {lang.nativeName} ({lang.name})
-                          </option>
-                        ))}
+                        {WORLD_LANGUAGES.map((lang) => {
+                          const localized = languageDisplayName(lang.code, lang.name);
+                          return (
+                            <option key={lang.code} value={lang.code}>
+                              {localized === lang.nativeName ? lang.nativeName : `${lang.nativeName} — ${localized}`}
+                            </option>
+                          );
+                        })}
                         </select>
                       </div>
                   <div className={activeTab === 'general' ? '' : 'hidden'}>
@@ -2420,7 +2449,7 @@ printSettings: {
                         </label>
                         <div className="flex items-center gap-3">
                           {organization.logo ? (
-                            <img src={organization.logo} alt="logo" className="h-14 w-auto max-w-[140px] object-contain rounded-md border border-gray-200 dark:border-gray-600 bg-white p-1" />
+                            <img src={organization.logo} alt={t('settings.logoAlt')} className="h-14 w-auto max-w-[140px] object-contain rounded-md border border-gray-200 dark:border-gray-600 bg-white p-1" />
                           ) : (
                             <div className="h-14 w-14 rounded-md border border-dashed border-gray-300 dark:border-gray-600 flex items-center justify-center text-gray-400 text-xs">—</div>
                           )}
@@ -2582,7 +2611,7 @@ printSettings: {
                               ...prev,
                               fixedDiscount: { ...(prev.fixedDiscount || {}), maxCap: Math.max(0, Number(e.target.value) || 0) },
                             }))}
-                            placeholder="0 = بدون سقف"
+                            placeholder={t('settings.organization.fixedDiscount.noCapPlaceholder')}
                             className="w-full sm:w-48 border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 dark:bg-gray-800 dark:text-gray-100 text-sm"
                           />
                         </div>
@@ -3465,7 +3494,7 @@ printSettings: {
       <div className="mt-8 pt-6 border-t border-gray-200 dark:border-gray-800">
         <div className="text-center">
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            تم تصميم وتطوير هذا النظام بواسطة المهندس مصطفى طلعت للحلول البرمجيه
+            {t('settings.developerCredit')}
           </p>
           <a
             href="tel:01116626164"

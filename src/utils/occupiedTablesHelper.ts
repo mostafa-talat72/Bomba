@@ -66,6 +66,56 @@ export const getOccupiedTablesWarningMessage = (
 };
 
 /**
+ * حالات الفواتير غير المدفوعة بالكامل (موحدة مع باقي التطبيق)
+ */
+export const UNPAID_BILL_STATUSES = ['draft', 'partial', 'overdue'];
+
+interface BillLike {
+  status?: string;
+  fulfillmentType?: string;
+  billNumber?: string;
+  customerName?: string;
+  tableNumber?: string | number;
+}
+
+/**
+ * الفواتير غير المدفوعة لنوع معين (delivery | takeaway)
+ * @returns تسميات للعرض (رقم الفاتورة أو اسم العميل)
+ */
+export const getUnpaidBillsLabelsByType = (
+  bills: BillLike[] | null | undefined,
+  type: 'delivery' | 'takeaway'
+): string[] => {
+  if (!bills || !Array.isArray(bills)) return [];
+  return bills
+    .filter(
+      (b) =>
+        b &&
+        UNPAID_BILL_STATUSES.includes(String(b.status || '').toLowerCase()) &&
+        String(b.fulfillmentType || '').toLowerCase() === type
+    )
+    .map((b) => String(b.billNumber || b.customerName || ''))
+    .filter(Boolean);
+};
+
+export const getUnpaidDeliveryCount = (bills: BillLike[] | null | undefined): number =>
+  getUnpaidBillsLabelsByType(bills, 'delivery').length;
+
+export const getUnpaidTakeawayCount = (bills: BillLike[] | null | undefined): number =>
+  getUnpaidBillsLabelsByType(bills, 'takeaway').length;
+
+/**
+ * هل يوجد أي مانع للخروج/الإغلاق؟ طاولات مشغولة أو دليفري/تيك أوي غير مدفوع
+ */
+export const hasExitBlockers = (
+  tables: Table[] | null | undefined,
+  bills: BillLike[] | null | undefined
+): boolean =>
+  getOccupiedTablesCount(tables) > 0 ||
+  getUnpaidDeliveryCount(bills) > 0 ||
+  getUnpaidTakeawayCount(bills) > 0;
+
+/**
  * رسالة التأكيد عند الموافقة على الخروج رغم وجود طاولات مشغولة
  * @param language - اللغة
  * @returns رسالة التأكيد

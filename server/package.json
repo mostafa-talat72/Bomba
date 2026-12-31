@@ -7,6 +7,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
+    "repairs:check": "node scripts/startupRepairs.js",
+    "repairs:apply": "node scripts/startupRepairs.js --apply",
     "build": "echo 'No build step required for Node.js'",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --detectOpenHandles",
     "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch",

@@ -27,6 +27,7 @@ import Deduction from "../models/Deduction.js";
 import Payment from "../models/Payment.js";
 import Payroll from "../models/Payroll.js";
 import WarehouseItem from "../models/WarehouseItem.js";
+import PaymentLedger from "../models/PaymentLedger.js";
 
 /**
  * Apply sync middleware to all models
@@ -68,6 +69,7 @@ export function applySyncToAllModels() {
         { name: "Payment", model: Payment },
         { name: "Payroll", model: Payroll },
         { name: "WarehouseItem", model: WarehouseItem },
+        { name: "PaymentLedger", model: PaymentLedger },
     ];
 
     let verifiedCount = 0;

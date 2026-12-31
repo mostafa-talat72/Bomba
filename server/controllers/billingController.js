@@ -19,9 +19,13 @@ import syncConfig from "../config/syncConfig.js";
 import { createTombstone, createTombstones } from "../utils/tombstoneHelper.js";
 import { aggregateItemsWithPayments, expandAggregatedItemsForPayment,
 createItemKey, orderRateBucket } from "../utils/billAggregation.js";
+import { round2 as r2, roundSessionCost, percentAmount, moneyEquals } from "../utils/money.js";
+import { planPayment } from "../utils/paymentPolicy.js";
+import { recordLedgerEntry, newIdempotencyKey, normalizeIdempotencyKey } from "../services/paymentLedgerService.js";
+import { logAudit } from "../utils/auditHelper.js";
+import { resolveMenuItemIds, matchingOrderIds, menuBillCondition } from "../utils/menuFilter.js";
 
 // ── توزيع خصم الطلب تناسبيًا على الوحدات (للتحصيل الصافي) ──
-const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const orderDiscountRate = (order) => {
     const sub = (order?.items || []).reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0);
     if (!(sub > 0)) return 0;
@@ -98,6 +102,18 @@ function discountTouched(newVal, oldVal) {
     const n = Number(newVal) || 0;
     const o = Number(oldVal) || 0;
     return n !== o && (n > 0 || o > 0);
+}
+
+// ── مفتاح منع تكرار موحّد لكل مسارات الدفع ──
+function requestPaymentKey(req) {
+    return normalizeIdempotencyKey(req.body?.idempotencyKey) || newIdempotencyKey();
+}
+
+// هل سبق تسجيل نفس المفتاح على الفاتورة؟ (دفعات كاملة أو جزئية)
+function findPaymentByKey(bill, key) {
+    if (!key) return null;
+    return [...(bill.payments || []), ...(bill.paymentHistory || [])]
+        .find((p) => p?.idempotencyKey && p.idempotencyKey === key) || null;
 }
 
 // ── Helper: instant <100ms emit for bills + table status, keeps DB writes immediate ──
@@ -411,6 +427,19 @@ const buildBillsListQuery = async (req) => {
     }
 
     query.organization = getOrganizationId(req.user);
+
+    // فلتر المنيو (قسم/فئة/صنف): الفواتير التي تحتوي أصنافًا مطابقة فقط.
+    // يُضاف كشرط $and مستقل حتى يتعايش مع $or البحث النصي أعلاه.
+    const menuItemIds = await resolveMenuItemIds(organizationFilter(req.user), req.query);
+    if (menuItemIds !== null) {
+        if (menuItemIds.length === 0) {
+            query.$and = [...(query.$and || []), { _id: { $in: [] } }];
+        } else {
+            const orderIds = await matchingOrderIds(organizationFilter(req.user), menuItemIds);
+            query.$and = [...(query.$and || []), menuBillCondition(orderIds, menuItemIds)];
+        }
+    }
+
     return { query, isAll, statusList, unpaidStatuses };
 };
 
@@ -480,7 +509,7 @@ const applyBillsLiveTotals = async (bills, unpaidStatuses) => {
                         }
                     }
                 }
-                liveSessionsTotal += Math.round(total);
+                liveSessionsTotal += roundSessionCost(total);
             }
         }
         const ordersTotal = Array.isArray(bill.orders)
@@ -502,13 +531,13 @@ const applyBillsLiveTotals = async (bills, unpaidStatuses) => {
         }
         let discountAmt = 0;
         if (bill.discountPercentage && bill.discountPercentage > 0) {
-            discountAmt = Math.round((liveSubtotal * bill.discountPercentage) / 100);
+            discountAmt = percentAmount(liveSubtotal, bill.discountPercentage);
         } else {
             discountAmt = Number(bill.discount) || 0;
         }
-        const liveTotal = Math.max(0, liveSubtotal + (Number(bill.tax) || 0) - discountAmt);
-        const liveRemaining = Math.max(0, liveTotal - (Number(bill.paid) || 0));
-        bill.subtotal = liveSubtotal;
+        const liveTotal = r2(Math.max(0, liveSubtotal + (Number(bill.tax) || 0) - discountAmt));
+        const liveRemaining = r2(Math.max(0, liveTotal - (Number(bill.paid) || 0)));
+        bill.subtotal = r2(liveSubtotal);
         bill.total = liveTotal;
         bill.remaining = liveRemaining;
         if (bill.discountPercentage) bill.discount = discountAmt;
@@ -521,14 +550,14 @@ const applyBillsLiveTotals = async (bills, unpaidStatuses) => {
             const sOnly = Array.isArray(bill.sessions)
                 ? bill.sessions.reduce((sum, s) => sum + (Number(s.finalCost) || Number(s.totalCost) || 0), 0)
                 : 0;
-            const sub2 = oOnly + sOnly + feeOnly;
+            const sub2 = r2(oOnly + sOnly + feeOnly);
             let disc2 = 0;
-            if (bill.discountPercentage && bill.discountPercentage > 0) disc2 = Math.round((sub2 * bill.discountPercentage) / 100);
+            if (bill.discountPercentage && bill.discountPercentage > 0) disc2 = percentAmount(sub2, bill.discountPercentage);
             else disc2 = Number(bill.discount) || 0;
-            const tot2 = Math.max(0, sub2 + (Number(bill.tax) || 0) - disc2);
+            const tot2 = r2(Math.max(0, sub2 + (Number(bill.tax) || 0) - disc2));
             bill.subtotal = sub2;
             bill.total = tot2;
-            bill.remaining = Math.max(0, tot2 - (Number(bill.paid) || 0));
+            bill.remaining = r2(Math.max(0, tot2 - (Number(bill.paid) || 0)));
             if (bill.discountPercentage) bill.discount = disc2;
         }
     }
@@ -572,7 +601,7 @@ export const getBills = async (req, res) => {
         // Version key: any Bill write bumps getVersion("bills"), so the cache
         // never serves stale data after a change (local or from sync).
         const billsOrgId = String(getOrganizationId(req.user));
-        const billsCacheKey = `bills:${billsOrgId}:${getVersion("bills")}:${JSON.stringify({ status, table, tableNumber, customerName, q, all, page, limit, fulfillmentType, deliveryStatus, mode, startDate, endDate, sort })}`;
+        const billsCacheKey = `bills:${billsOrgId}:${getVersion("bills")}:${JSON.stringify({ status, table, tableNumber, customerName, q, all, page, limit, fulfillmentType, deliveryStatus, mode, startDate, endDate, sort, menuSectionIds: req.query.menuSectionIds, menuCategoryIds: req.query.menuCategoryIds, menuItemIds: req.query.menuItemIds })}`;
         const cachedBills = cache.get(billsCacheKey);
         if (cachedBills && !q) {
             return res.json(cachedBills);
@@ -718,7 +747,7 @@ export const getBillsTotals = async (req, res) => {
         // كاش 10 ثوانٍ بنفس نسخة الفواتير — لا بيانات قديمة بعد أي كتابة
         const totalsOrgId = String(getOrganizationId(req.user));
         const { status, fulfillmentType, startDate, endDate } = req.query;
-        const totalsCacheKey = `billstotals:${totalsOrgId}:${getVersion("bills")}:${JSON.stringify({ status, q, fulfillmentType, startDate, endDate })}`;
+        const totalsCacheKey = `billstotals:${totalsOrgId}:${getVersion("bills")}:${JSON.stringify({ status, q, fulfillmentType, startDate, endDate, menuSectionIds: req.query.menuSectionIds, menuCategoryIds: req.query.menuCategoryIds, menuItemIds: req.query.menuItemIds })}`;
         try {
             const cachedTotals = cache.get(totalsCacheKey);
             if (cachedTotals && !q) return res.json(cachedTotals);
@@ -989,13 +1018,13 @@ export const getBill = async (req, res) => {
                 }
                 let discountAmt = 0;
                 if (bill.discountPercentage && bill.discountPercentage > 0) {
-                    discountAmt = Math.round((liveSubtotal * bill.discountPercentage) / 100);
+                    discountAmt = percentAmount(liveSubtotal, bill.discountPercentage);
                 } else {
                     discountAmt = Number(bill.discount) || 0;
                 }
-                const liveTotal = Math.max(0, liveSubtotal + (Number(bill.tax) || 0) - discountAmt);
-                const liveRemaining = Math.max(0, liveTotal - (Number(bill.paid) || 0));
-                bill.subtotal = liveSubtotal;
+                const liveTotal = r2(Math.max(0, liveSubtotal + (Number(bill.tax) || 0) - discountAmt));
+                const liveRemaining = r2(Math.max(0, liveTotal - (Number(bill.paid) || 0)));
+                bill.subtotal = r2(liveSubtotal);
                 bill.total = liveTotal;
                 bill.remaining = liveRemaining;
                 if (bill.discountPercentage) bill.discount = discountAmt;
@@ -1930,16 +1959,31 @@ export const updateBill = async (req, res) => {
 export const addPayment = async (req, res) => {
     try {
         const {
-            amount,
             method,
             reference,
             paid,
             remaining,
             status,
             paymentAmount,
+            amount,
             discountPercentage,
             drawer,
-        } = req.body;
+        } = req.body || {};
+
+        const organization = getOrganizationId(req.user);
+        const deviceId = req.headers?.["x-instance-id"] || null;
+        const requestedAmount = r2(Number(paymentAmount) > 0 ? Number(paymentAmount) : Number(amount) || 0);
+        // إشارة نية فقط — لا تُحفظ كما هي، والخادم هو من يقرر الحالة النهائية.
+        const settleIntent = status === "paid";
+        const idempotencyKey = normalizeIdempotencyKey(req.body?.idempotencyKey) || newIdempotencyKey();
+
+        if (!(requestedAmount > 0)) {
+            return res.status(400).json({
+                success: false,
+                code: "INVALID_AMOUNT",
+                message: "مبلغ الدفع يجب أن يكون أكبر من صفر",
+            });
+        }
 
         const bill = await Bill.findOne({ _id: req.params.id, ...organizationFilter(req.user) });
 
@@ -1950,272 +1994,272 @@ export const addPayment = async (req, res) => {
             });
         }
 
-        // حارس الدفعة المكررة: نفس المبلغ+الطريقة خلال 30 ثانية = ضغطة مزدوجة مرفوضة
-        // (الدفعات الجزئية المشروعة متباعدة زمنيًا — لا يؤثر عليها)
-        {
-            const newPayAmount = Number(paymentAmount) > 0 ? Number(paymentAmount) : Number(amount) || 0;
-            if (newPayAmount > 0) {
-                const nowTs = Date.now();
-                const dup = (bill.payments || []).some((p) =>
-                    Number(p.amount) === newPayAmount &&
-                    String(p.method || '') === String(method || 'cash') &&
-                    (nowTs - new Date(p.timestamp).getTime()) < 30000
-                );
-                if (dup) {
-                    return res.status(400).json({
+        const populateBillForPayment = async () => {
+            await bill.populate([
+                { path: "table", select: "number name" },
+                { path: "orders", populate: { path: "items.menuItem", select: "name price" } },
+                { path: "sessions" },
+            ]);
+        };
+
+        // 1) مفتاح منع التكرار: نفس المفتاح = نفس الطلب (إعادة إرسال شبكة/ضغطة مزدوجة).
+        //    لا نطبّق دفعة ثانية أبدًا، ونعيد الفاتورة الحالية كما هي.
+        if (idempotencyKey) {
+            const already = [
+                ...(bill.payments || []),
+                ...(bill.paymentHistory || []),
+            ].find((p) => p?.idempotencyKey && p.idempotencyKey === idempotencyKey);
+            if (already) {
+                await populateBillForPayment();
+                return res.json({
+                    success: true,
+                    duplicated: true,
+                    code: "DUPLICATE_PAYMENT",
+                    message: "تم تسجيل هذه الدفعة بالفعل",
+                    data: bill,
+                });
+            }
+        }
+
+        // 2) كشف تعارض بين الأجهزة: حقل paid القادم من العميل "لقطة" فقط.
+        //    لا يُحفظ ولا يُصدَّق كمبلغ. بعض الواجهات ترسل paid قبل الدفعة
+        //    وبعضها بعدها (paid + المبلغ) — نقبل المطابقة مع الحالتين.
+        //    أي تطابق آخر يعني أن العميل يدفع بناءً على نسخة قديمة → 409.
+        if (paid !== undefined && paid !== null && paid !== "") {
+            const expectedPaid = Number(paid);
+            if (Number.isFinite(expectedPaid)) {
+                const matchesBefore = moneyEquals(expectedPaid, bill.paid);
+                const matchesAfter = moneyEquals(expectedPaid, r2(bill.paid + requestedAmount));
+                if (!matchesBefore && !matchesAfter) {
+                    return res.status(409).json({
                         success: false,
-                        message: "دفعة مكررة — تم تسجيل نفس المبلغ منذ ثوانٍ",
+                        code: "STALE_BILL",
+                        message: "تم تعديل الفاتورة على جهاز آخر — أعد تحميلها وحاول مرة أخرى",
+                        data: {
+                            _id: bill._id,
+                            paid: bill.paid,
+                            remaining: bill.remaining,
+                            status: bill.status,
+                        },
                     });
                 }
             }
         }
 
-        // تغيير نسبة الخصم عند الدفع يتطلب صلاحية الخصم اليدوي
+        // 3) حارس الدفعة المكررة للعملاء القدامى (بلا مفتاح idempotency).
+        {
+            const nowTs = Date.now();
+            const dup = (bill.payments || []).some((p) =>
+                !p?.idempotencyKey &&
+                Number(p.amount) === requestedAmount &&
+                String(p.method || "") === String(method || "cash") &&
+                (nowTs - new Date(p.timestamp).getTime()) < 30000
+            );
+            if (dup) {
+                return res.status(400).json({
+                    success: false,
+                    message: "دفعة مكررة — تم تسجيل نفس المبلغ منذ ثوانٍ",
+                });
+            }
+        }
+
+        // 4) تغيير نسبة الخصم عند الدفع يتطلب صلاحية الخصم اليدوي.
         if (discountTouched(discountPercentage, bill.discountPercentage) && !canApplyManualDiscount(req.user)) {
             return discountForbidden(res);
         }
+        if (discountPercentage !== undefined) {
+            bill.discountPercentage = Math.min(100, Math.max(0, Number(discountPercentage) || 0));
+            await bill.calculateSubtotal();
+        }
+        bill.calculateRemainingAmount();
 
-        // إذا تم إرسال البيانات المحدثة مباشرة (من الفرونت إند الجديد)
-        if (
-            paid !== undefined &&
-            remaining !== undefined &&
-            status !== undefined
-        ) {
-            // إضافة الدفع الجديد إلى قائمة المدفوعات
-            if (paymentAmount && paymentAmount > 0) {
-                // تحديث نسبة الخصم إذا تم إرسالها
-                if (discountPercentage !== undefined) {
-                    bill.discountPercentage = parseFloat(discountPercentage);
-                    await bill.calculateSubtotal(); // إعادة حساب المبلغ الإجمالي مع الخصم الجديد
-                }
-                
-                bill.addPayment(
-                    paymentAmount,
-                    method || "cash",
-                    req.user._id,
-                    reference,
-                    false,
-                    discountPercentage !== undefined
-                        ? parseFloat(discountPercentage)
-                        : undefined,
-                    drawer || "safe"
-                );
-                bill.updatedBy = req.user._id;
-                
-                // Set flag to skip status recalculation in pre-save
-                bill._skipStatusRecalculation = true;
-                bill.paid = paid;
-                bill.remaining = remaining;
-                bill.status = status;
-                
-                
-                await bill.save();
-        emitBillUpdated(req, bill);
-            } else {
-                // إذا لم يكن هناك مبلغ دفع جديد، قم بتحديث الحالة مباشرة
-                bill._skipStatusRecalculation = true;
-                bill.paid = paid;
-                bill.remaining = remaining;
-                bill.status = status;
-                bill.updatedBy = req.user._id;
-                
-             
-                await bill.save();
-        emitBillUpdated(req, bill);
-            }
-
-            // Mark all items as paid if bill is fully paid —net amounts (order discount aware)
-            if (status === 'paid' && bill.orders && bill.orders.length > 0) {
-                const rateMapF1 = await orderRatesForBill(bill);
-
-                // Initialize itemPayments if not exists
-                if (!bill.itemPayments) {
-                    bill.itemPayments = [];
-                }
-
-                // Create or update itemPayments for all order items
-                bill.orders.forEach(order => {
-                    const oidF1 = String((order && order._id) || order || '');
-                    const ordRate = rateMapF1.has(oidF1) ? rateMapF1.get(oidF1) : orderDiscountRate(order);
-                    if (order.items && Array.isArray(order.items)) {
-                        order.items.forEach((orderItem, itemIndex) => {
-                            const itemId = `${order._id}-${itemIndex}`;
-                            const netAmount = r2((Number(orderItem.price) || 0) * (Number(orderItem.quantity) || 0) * (1 - ordRate));
-
-                            // Find existing itemPayment or create new one
-                            let itemPayment = bill.itemPayments.find(ip => ip.itemId === itemId);
-
-                            if (itemPayment) {
-                                // Update existing
-                                itemPayment.paidQuantity = itemPayment.quantity;
-                                itemPayment.paidAmount = netAmount;
-                                itemPayment.isPaid = true;
-                                itemPayment.paidAt = new Date();
-                                itemPayment.paidBy = req.user._id;
-                            } else {
-                                // Create new itemPayment
-                                bill.itemPayments.push({
-                                    orderId: order._id,
-                                    itemId: itemId,
-                                    itemName: orderItem.name,
-                                    quantity: orderItem.quantity,
-                                    paidQuantity: orderItem.quantity,
-                                    pricePerUnit: orderItem.price,
-                                    totalPrice: orderItem.price * orderItem.quantity,
-                                    paidAmount: netAmount,
-                                    isPaid: true,
-                                    paidAt: new Date(),
-                                    paidBy: req.user._id,
-                                    paymentMethod: method || 'cash',
-                                    addons: orderItem.addons || []
-                                });
-                            }
-                        });
-                    }
-                });
-
-            }
-
-            // Mark all sessions as paid if bill is fully paid
-            if (status === 'paid' && bill.sessionPayments && bill.sessionPayments.length > 0) {
-                let sessionsUpdated = false;
-                bill.sessionPayments.forEach(sessionPayment => {
-                    const remainingAmount = sessionPayment.remainingAmount || 0;
-                    if (remainingAmount > 0) {
-                        // دفع المبلغ المتبقي للجلسة
-                        if (!sessionPayment.payments) {
-                            sessionPayment.payments = [];
-                        }
-                        sessionPayment.payments.push({
-                            amount: remainingAmount,
-                            method: method || 'cash',
-                            paidBy: req.user._id,
-                            paidAt: new Date(),
-                            reference: reference || null,
-                            drawer: drawer || 'safe'
-                        });
-                        sessionPayment.paidAmount = (sessionPayment.paidAmount || 0) + remainingAmount;
-                        sessionPayment.remainingAmount = 0;
-                        sessionPayment.isPaid = true;
-                        sessionsUpdated = true;
-                    }
-                });
-                if (sessionsUpdated) {
-                    await bill.save();
-        emitBillUpdated(req, bill);
-                }
-            }
-        } else {
-            // الطريقة القديمة (للتوافق مع الكود القديم)
-            if (amount <= 0) {
-                return res.status(400).json({
-                    success: false,
-                    message: "مبلغ الدفع يجب أن يكون أكبر من صفر",
-                });
-            }
-
-            if (bill.remaining < amount) {
-                return res.status(400).json({
-                    success: false,
-                    message: "مبلغ الدفع أكبر من المبلغ المتبقي",
-                });
-            }
-
-            bill.addPayment(amount, method, req.user._id, reference, false, undefined, drawer);
-            
-            // If this payment makes the bill fully paid, create itemPayments — net amounts
-            if (bill.status === 'paid' && bill.orders && bill.orders.length > 0) {
-                const rateMapF2 = await orderRatesForBill(bill);
-
-                // Initialize itemPayments if not exists
-                if (!bill.itemPayments) {
-                    bill.itemPayments = [];
-                }
-
-                // Create itemPayments for all order items
-                bill.orders.forEach(order => {
-                    const oidF2 = String((order && order._id) || order || '');
-                    const ordRateLegacy = rateMapF2.has(oidF2) ? rateMapF2.get(oidF2) : orderDiscountRate(order);
-                    if (order.items && Array.isArray(order.items)) {
-                        order.items.forEach((orderItem, itemIndex) => {
-                            const itemId = `${order._id}-${itemIndex}`;
-
-                            // Check if itemPayment already exists
-                            const existingPayment = bill.itemPayments.find(ip => ip.itemId === itemId);
-
-                            if (!existingPayment) {
-                                // Create new itemPayment
-                                bill.itemPayments.push({
-                                    orderId: order._id,
-                                    itemId: itemId,
-                                    itemName: orderItem.name,
-                                    quantity: orderItem.quantity,
-                                    paidQuantity: orderItem.quantity,
-                                    pricePerUnit: orderItem.price,
-                                    totalPrice: orderItem.price * orderItem.quantity,
-                                    paidAmount: r2((Number(orderItem.price) || 0) * (Number(orderItem.quantity) || 0) * (1 - ordRateLegacy)),
-                                    isPaid: true,
-                                    paidAt: new Date(),
-                                    paidBy: req.user._id,
-                                    paymentMethod: method || 'cash',
-                                    addons: orderItem.addons || []
-                                });
-                            }
-                        });
-                    }
-                });
-                
-                // Mark the last payment as converted to avoid double counting
-                if (bill.payments && bill.payments.length > 0) {
-                    const lastPayment = bill.payments[bill.payments.length - 1];
-                    if (lastPayment.type === 'full') {
-                        lastPayment.type = 'converted-to-items';
-                    }
-                }
-            }
-            
-            await bill.save();
-        emitBillUpdated(req, bill, "updated", { silent: true });
+        // 5) الخادم يحسب المبلغ المسموح (لا تجاوز، لا دفع لفاتورة مسددة،
+        //    وسماح بفرق تقريب الكاشير ≤ نصف جنيه كرصيد تقريب غير نقدي).
+        const plan = planPayment({ amount: requestedAmount, due: bill.remaining, settleIntent });
+        if (!plan.ok) {
+            const httpStatus = plan.code === "CONFLICT" || plan.code === "ALREADY_PAID" ? 409 : 400;
+            return res.status(httpStatus).json({
+                success: false,
+                code: plan.code,
+                message: plan.message,
+                data: {
+                    paid: bill.paid,
+                    remaining: bill.remaining,
+                    status: bill.status,
+                },
+            });
         }
 
-        // Mark all items as paid if bill is fully paid — net amounts (discount aware)
-        if (bill.status === 'paid' && bill.itemPayments && bill.itemPayments.length > 0) {
-            let itemsUpdated = false;
-            const rateMapF3 = await orderRatesForBill(bill);
-            bill.itemPayments.forEach(item => {
-                if (!item.isPaid || item.paidQuantity < item.quantity) {
-                    item.paidQuantity = item.quantity;
-                    item.isPaid = true;
-                    item.paidAt = new Date();
-                    item.paidBy = req.user._id;
-                    const oidF3 = String(item.orderId || '');
-                    const unitBase = Number(item.pricePerUnit) || 0;
-                    const q = Number(item.quantity) || 0;
-                    if (rateMapF3.has(oidF3)) {
-                        item.paidAmount = r2(q * unitBase * (1 - rateMapF3.get(oidF3)));
-                    }
-                    itemsUpdated = true;
+        const paidBefore = bill.paid;
+
+        if (plan.roundingCredit > 0) {
+            bill.roundingCredit = r2((bill.roundingCredit || 0) + plan.roundingCredit);
+        }
+
+        bill.addPayment(
+            plan.appliedAmount,
+            method || "cash",
+            req.user._id,
+            reference,
+            false,
+            undefined,
+            drawer || "safe",
+            { idempotencyKey, type: "full" }
+        );
+        bill.updatedBy = req.user._id;
+        bill.calculateRemainingAmount();
+
+        // الحالة تُشتق على الخادم من الأرقام المحسوبة فقط.
+        if (bill.remaining <= 0.01 && bill.paid > 0) bill.status = "paid";
+        else if (bill.paid > 0) bill.status = "partial";
+        else bill.status = "draft";
+
+        const isSettled = bill.status === "paid";
+        await bill.save();
+        emitBillUpdated(req, bill, "updated", { silent: true });
+
+        // 6) تسوية الأصناف والجلسات فقط عندما يؤكد الخادم أن الفاتورة سُدّدت بالكامل.
+        let settlementUpdated = false;
+        if (isSettled && bill.orders && bill.orders.length > 0) {
+            const rateMapF1 = await orderRatesForBill(bill);
+
+            if (!bill.itemPayments) bill.itemPayments = [];
+
+            bill.orders.forEach((order) => {
+                const oidF1 = String((order && order._id) || order || '');
+                const ordRate = rateMapF1.has(oidF1) ? rateMapF1.get(oidF1) : orderDiscountRate(order);
+                if (order.items && Array.isArray(order.items)) {
+                    order.items.forEach((orderItem, itemIndex) => {
+                        const itemId = `${order._id}-${itemIndex}`;
+                        const netAmount = r2((Number(orderItem.price) || 0) * (Number(orderItem.quantity) || 0) * (1 - ordRate));
+
+                        const itemPayment = bill.itemPayments.find((ip) => ip.itemId === itemId);
+
+                        if (itemPayment) {
+                            itemPayment.paidQuantity = itemPayment.quantity;
+                            itemPayment.paidAmount = netAmount;
+                            itemPayment.isPaid = true;
+                            itemPayment.paidAt = new Date();
+                            itemPayment.paidBy = req.user._id;
+                            settlementUpdated = true;
+                        } else {
+                            bill.itemPayments.push({
+                                orderId: order._id,
+                                itemId,
+                                itemName: orderItem.name,
+                                quantity: orderItem.quantity,
+                                paidQuantity: orderItem.quantity,
+                                pricePerUnit: orderItem.price,
+                                totalPrice: orderItem.price * orderItem.quantity,
+                                paidAmount: netAmount,
+                                isPaid: true,
+                                paidAt: new Date(),
+                                paidBy: req.user._id,
+                                paymentMethod: method || 'cash',
+                                addons: orderItem.addons || []
+                            });
+                            settlementUpdated = true;
+                        }
+                    });
                 }
             });
-            if (itemsUpdated) {
-                await bill.save();
-            }
         }
+
+        if (isSettled && bill.sessionPayments && bill.sessionPayments.length > 0) {
+            bill.sessionPayments.forEach((sessionPayment) => {
+                const sessionRemaining = Number(sessionPayment.remainingAmount) || 0;
+                if (sessionRemaining > 0) {
+                    if (!sessionPayment.payments) sessionPayment.payments = [];
+                    sessionPayment.payments.push({
+                        amount: r2(sessionRemaining),
+                        method: method || 'cash',
+                        paidBy: req.user._id,
+                        paidAt: new Date(),
+                        reference: reference || null,
+                        drawer: drawer || 'safe',
+                        // نفس مفتاح الدفعة الأم — تسوية وليست نقدًا جديدًا.
+                        idempotencyKey,
+                    });
+                    sessionPayment.paidAmount = r2((sessionPayment.paidAmount || 0) + sessionRemaining);
+                    sessionPayment.remainingAmount = 0;
+                    sessionPayment.isPaid = true;
+                    settlementUpdated = true;
+                }
+            });
+        }
+
+        // حفظ واحد للتسوية (أصناف و/أو جلسات) — سابقًا كان الحفظ داخل شرط الجلسات فقط
+        // فتضيع تسوية الأصناف في الفواتير التي بلا جلسات.
+        if (settlementUpdated) {
+            await bill.save();
+            emitBillUpdated(req, bill, "updated", { silent: true });
+        }
+
+        // 7) سجل مالي غير قابل للتعديل (append-only) + تدقيق.
+        const ledgerBase = {
+            organization,
+            bill: bill._id,
+            billNumber: bill.billNumber,
+            kind: "payment",
+            source: "full",
+            method: method || "cash",
+            drawer: drawer || "safe",
+            user: req.user._id,
+            userName: req.user.name || null,
+            deviceId,
+            paidBefore,
+            paidAfter: bill.paid,
+            remainingAfter: bill.remaining,
+            reference: reference || null,
+            idempotencyKey,
+            meta: {
+                requestedAmount,
+                appliedAmount: plan.appliedAmount,
+                change: plan.change,
+                roundingCredit: plan.roundingCredit,
+                settleIntent,
+            },
+        };
+        await recordLedgerEntry({ ...ledgerBase, amount: plan.appliedAmount });
+        if (plan.roundingCredit > 0) {
+            await recordLedgerEntry({
+                ...ledgerBase,
+                kind: "adjustment",
+                source: "system",
+                amount: plan.roundingCredit,
+                method: "adjustment",
+                cashImpact: false,
+                reference: null,
+                idempotencyKey: `${idempotencyKey}:rounding`,
+                meta: { reason: "POS rounding" },
+            });
+        }
+
+        logAudit({
+            action: "payment.received",
+            collection: "bills",
+            documentId: bill._id,
+            documentNumber: bill.billNumber,
+            user: req.user,
+            organization,
+            deviceId,
+            details: {
+                amount: plan.appliedAmount,
+                method: method || "cash",
+                drawer: drawer || "safe",
+                remaining: bill.remaining,
+                status: bill.status,
+                idempotencyKey,
+            },
+        }).catch(() => {});
 
         // Update table status SYNCHRONOUSLY before response (fix stale status)
         if (bill.table) {
-            await updateTableStatusIfNeeded(bill.table, getOrganizationId(req.user), req.io);
+            await updateTableStatusIfNeeded(bill.table, organization, req.io);
         }
 
-        emitBillUpdated(req, bill, "updated", { silent: true });
-
-        // Populate للاستجابة: الطباعة (فاتورة + تحضير) تحتاج الأصناف كاملة —
-        // بدونها تصل IDs فقط فيفشل التحضير بـ"لا توجد أصناف" وتطبع الفاتورة بلا أصناف
-        await bill.populate([
-            { path: "table", select: "number name" },
-            { path: "orders", populate: { path: "items.menuItem", select: "name price" } },
-            { path: "sessions" },
-        ]);
+        // Populate للاستجابة: الطباعة (فاتورة + تحضير) تحتاج الأصناف كاملة.
+        await populateBillForPayment();
 
         // Real-time notify BEFORE response
         if (req.io) {
@@ -2224,18 +2268,22 @@ export const addPayment = async (req, res) => {
 
         res.json({
             success: true,
-            message: "تم تسجيل الدفع بنجاح",
+            message: plan.roundingCredit > 0
+                ? `تم تسجيل الدفع بنجاح (تسوية تقريب ${plan.roundingCredit} ج.م)`
+                : "تم تسجيل الدفع بنجاح",
             data: bill,
+            appliedAmount: plan.appliedAmount,
+            change: plan.change,
+            roundingCredit: plan.roundingCredit,
         });
 
         // Create notification in background (non-blocking)
         setImmediate(async () => {
             try {
-                // Get user language and organization currency
                 const userLanguage = req.user.preferences?.language || 'ar';
-                const organization = await Organization.findById(getOrganizationId(req.user)).select('currency');
-                const currency = organization?.currency || 'EGP';
-                
+                const orgDoc = await Organization.findById(organization).select('currency');
+                const currency = orgDoc?.currency || 'EGP';
+
                 if (bill.status === "paid") {
                     NotificationService.createBillingNotification(
                         "paid",
@@ -2260,19 +2308,16 @@ export const addPayment = async (req, res) => {
             }
         });
 
-        // QR في الخلفية — لا يحجب الاستجابة (كان 80-150ms)
+        // QR في الخلفية — لا يحجب الاستجابة.
         setImmediate(async () => {
             try {
                 const protocol = req.get('x-forwarded-proto') || req.protocol || 'http';
                 const host = req.get('x-forwarded-host') || req.get('host') || 'localhost:5000';
                 let frontendHost = host;
-                // Dev-vite rewrite (:5000 -> :3000) applies ONLY to localhost.
-                // LAN phones reach the API directly on :5000 (or served dist),
-                // so a LAN IP must be kept as-is or QR links would break.
                 const isLocalHost = host.startsWith('localhost') || host.startsWith('127.0.0.1');
                 if (isLocalHost) {
-                  if (host.includes(':5000')) frontendHost = host.replace(':5000', ':3000');
-                  else if (host.includes('5000')) frontendHost = host.replace('5000', '3000');
+                    if (host.includes(':5000')) frontendHost = host.replace(':5000', ':3000');
+                    else if (host.includes('5000')) frontendHost = host.replace('5000', '3000');
                 }
                 const baseUrl = process.env.FRONTEND_URL || `${protocol}://${frontendHost}`;
                 await bill.generateQRCode(baseUrl, true);
@@ -2961,6 +3006,7 @@ export const deleteBill = async (req, res) => {
 export const addPartialPayment = async (req, res) => {
     try {
         const { items, paymentMethod, drawer = "safe" } = req.body;
+        const paymentKey = requestPaymentKey(req);
 
         Logger.info(`🔄 [addPartialPayment] Processing partial payment for bill: ${req.params.id}`, {
             itemsCount: items?.length,
@@ -2974,6 +3020,17 @@ export const addPartialPayment = async (req, res) => {
             return res.status(404).json({
                 success: false,
                 message: "الفاتورة غير موجودة",
+            });
+        }
+
+        // نفس مفتاح الدفع = إعادة إرسال لنفس الطلب — لا تُسجَّل مرة ثانية.
+        if (findPaymentByKey(bill, paymentKey)) {
+            await bill.populate(["orders", "sessions", "createdBy", "itemPayments.paidBy", "payments.user"]);
+            return res.json({
+                success: true,
+                duplicated: true,
+                message: "تم تسجيل هذه الدفعة بالفعل",
+                data: bill,
             });
         }
 
@@ -3113,7 +3170,8 @@ export const addPartialPayment = async (req, res) => {
                 paidAt: new Date(),
                 paidBy: req.user._id,
                 method: paymentMethod || "cash",
-                drawer: drawer || "safe"
+                drawer: drawer || "safe",
+                idempotencyKey: paymentKey,
             });
 
             totalPaymentAmount += paymentAmount;
@@ -3141,6 +3199,15 @@ export const addPartialPayment = async (req, res) => {
             });
         }
 
+        // سقف صارم: إجمالي الدفعة (الصافي) لا يتجاوز المتبقي — يمنع التحصيل الزائد
+        totalPaymentAmount = r2(totalPaymentAmount);
+        if (totalPaymentAmount - (Number(bill.remaining) || 0) > 0.05) {
+            return res.status(400).json({
+                success: false,
+                message: `إجمالي الدفعة (${totalPaymentAmount}) يتجاوز المتبقي (${Number(bill.remaining) || 0}) — راجع الكميات`,
+            });
+        }
+
         Logger.info(`💰 [addPartialPayment] Payment processed successfully:`, {
             totalPaymentAmount,
             processedItemsCount: processedItems.length,
@@ -3148,18 +3215,40 @@ export const addPartialPayment = async (req, res) => {
         });
 
         // سجل موحد على مستوى الفاتورة (مصدر التقارير) — مرة واحدة لكل طلب
+        const paidBeforePartial = bill.paid;
         bill.paymentHistory.push({
             amount: totalPaymentAmount,
             method: paymentMethod || "cash",
             paidBy: req.user._id,
             type: "partial-items",
             drawer: drawer || "safe",
+            idempotencyKey: paymentKey,
             details: { paidItems: processedItems, paidSessions: [] },
         });
 
         // حفظ الفاتورة
         await bill.save();
         emitBillUpdated(req, bill, "updated", { silent: true });
+
+        // سجل مالي غير قابل للتعديل (append-only) — تدقيق فقط.
+        await recordLedgerEntry({
+            organization: getOrganizationId(req.user),
+            bill: bill._id,
+            billNumber: bill.billNumber || null,
+            kind: "payment",
+            source: "items",
+            amount: totalPaymentAmount,
+            method: paymentMethod || "cash",
+            drawer: drawer || "safe",
+            user: req.user._id,
+            userName: req.user.name || null,
+            deviceId: req.headers?.["x-instance-id"] || null,
+            paidBefore: paidBeforePartial,
+            paidAfter: bill.paid,
+            remainingAfter: bill.remaining,
+            idempotencyKey: paymentKey,
+            meta: { items: processedItems },
+        });
 
         Logger.info(`📊 [addPartialPayment] Bill status after save:`, {
             billId: bill._id,
@@ -3665,7 +3754,11 @@ export const createSubscriptionPayment = async (req, res) => {
                 await sendSubscriptionNotification(
                     user.organization,
                     user._id,
-                    `تم ${subscription.createdAt < now ? 'تجديد' : 'تفعيل'} اشتراكك (${plan === 'monthly' ? 'شهري' : 'سنوي'}) بنجاح!`
+                    `تم ${subscription.createdAt < now ? 'تجديد' : 'تفعيل'} اشتراكك (${plan === 'monthly' ? 'شهري' : 'سنوي'}) بنجاح!`,
+                    {
+                        en: `Your ${plan === 'monthly' ? 'monthly' : 'yearly'} subscription was ${subscription.createdAt < now ? 'renewed' : 'activated'} successfully!`,
+                        fr: `Votre abonnement ${plan === 'monthly' ? 'mensuel' : 'annuel'} a été ${subscription.createdAt < now ? 'renouvelé' : 'activé'} avec succès !`,
+                    }
                 );
             } catch (e) {
                 Logger.error('Failed to send subscription notification:', e);
@@ -3803,7 +3896,11 @@ export const fawryWebhook = async (req, res) => {
                 await sendSubscriptionNotification(
                     organization,
                     orgOwner._id,
-                    "تم تفعيل اشتراك منشأتك بنجاح. شكراً لاستخدامك منصتنا!"
+                    "تم تفعيل اشتراك منشأتك بنجاح. شكراً لاستخدامك منصتنا!",
+                    {
+                        en: "Your organization's subscription has been activated successfully. Thank you for using our platform!",
+                        fr: "L'abonnement de votre organisation a été activé avec succès. Merci d'utiliser notre plateforme !",
+                    }
                 );
             }
         } catch (e) {
@@ -3832,6 +3929,7 @@ export const fawryWebhook = async (req, res) => {
 export const payForItems = async (req, res) => {
     try {
         const { items, paymentMethod = "cash", drawer = "safe" } = req.body;
+        const paymentKey = requestPaymentKey(req);
 
         // Validate items array (Requirement 4.2)
         if (!items || !Array.isArray(items) || items.length === 0) {
@@ -3881,6 +3979,16 @@ export const payForItems = async (req, res) => {
             return res.status(404).json({
                 success: false,
                 message: "الفاتورة غير موجودة",
+            });
+        }
+
+        // نفس مفتاح الدفع = إعادة إرسال لنفس الطلب — لا تُسجَّل مرة ثانية.
+        if (findPaymentByKey(bill, paymentKey)) {
+            return res.json({
+                success: true,
+                duplicated: true,
+                message: "تم تسجيل هذه الدفعة بالفعل",
+                data: { bill },
             });
         }
 
@@ -3953,14 +4061,39 @@ export const payForItems = async (req, res) => {
 
         // Process the payment (Requirements 1.1, 1.2, 1.3)
         try {
+            const paidBeforePay = bill.paid;
+            // معدلات خصم الطلبات — التحصيل صافي وليس إجمالي (نفس سياسة الدفع المجمّع).
+            const itemOrderRates = await orderRatesForBill(bill);
             const result = bill.payForItems(
                 items,
                 paymentMethod,
                 req.user._id,
-                drawer
+                drawer,
+                paymentKey,
+                itemOrderRates
             );
             await bill.save();
-        emitBillUpdated(req, bill, "updated", { silent: true });
+            emitBillUpdated(req, bill, "updated", { silent: true });
+
+            // سجل مالي غير قابل للتعديل (append-only) — تدقيق فقط.
+            await recordLedgerEntry({
+                organization: getOrganizationId(req.user),
+                bill: bill._id,
+                billNumber: bill.billNumber || null,
+                kind: "payment",
+                source: "items",
+                amount: r2(result.totalAmount),
+                method: paymentMethod || "cash",
+                drawer: drawer || "safe",
+                user: req.user._id,
+                userName: req.user.name || null,
+                deviceId: req.headers?.["x-instance-id"] || null,
+                paidBefore: paidBeforePay,
+                paidAfter: bill.paid,
+                remainingAfter: bill.remaining,
+                idempotencyKey: paymentKey,
+                meta: { paidItems: result.paidItems },
+            });
 
             // Update table status based on all unpaid bills
             if (bill.table) {
@@ -4048,6 +4181,7 @@ export const payForItems = async (req, res) => {
 export const paySessionPartial = async (req, res) => {
     try {
         const { sessionId, amount, paymentMethod = "cash", drawer = "safe" } = req.body;
+        const paymentKey = requestPaymentKey(req);
 
         // Validate sessionId and amount
         if (!sessionId) {
@@ -4071,6 +4205,16 @@ export const paySessionPartial = async (req, res) => {
             return res.status(404).json({
                 success: false,
                 message: "الفاتورة غير موجودة",
+            });
+        }
+
+        // نفس مفتاح الدفع = إعادة إرسال لنفس الطلب — لا تُسجَّل مرة ثانية.
+        if (findPaymentByKey(bill, paymentKey)) {
+            return res.json({
+                success: true,
+                duplicated: true,
+                message: "تم تسجيل هذه الدفعة بالفعل",
+                data: { bill },
             });
         }
 
@@ -4112,15 +4256,37 @@ export const paySessionPartial = async (req, res) => {
 
         // Process the payment
         try {
+            const paidBeforeSession = bill.paid;
             const result = bill.paySessionPartial(
                 sessionId,
                 amount,
                 paymentMethod,
                 req.user._id,
-                drawer
+                drawer,
+                paymentKey
             );
             await bill.save();
-        emitBillUpdated(req, bill, "updated", { silent: true });
+            emitBillUpdated(req, bill, "updated", { silent: true });
+
+            // سجل مالي غير قابل للتعديل (append-only) — تدقيق فقط.
+            await recordLedgerEntry({
+                organization: getOrganizationId(req.user),
+                bill: bill._id,
+                billNumber: bill.billNumber || null,
+                kind: "payment",
+                source: "session",
+                amount: r2(result.paidAmount),
+                method: paymentMethod || "cash",
+                drawer: drawer || "safe",
+                user: req.user._id,
+                userName: req.user.name || null,
+                deviceId: req.headers?.["x-instance-id"] || null,
+                paidBefore: paidBeforeSession,
+                paidAfter: bill.paid,
+                remainingAfter: bill.remaining,
+                idempotencyKey: paymentKey,
+                meta: { sessionId, sessionRemaining: result.remaining },
+            });
 
             // Update table status based on all unpaid bills (Requirement 2.4)
             if (bill.table) {
@@ -4268,6 +4434,7 @@ export const getBillAggregatedItems = async (req, res) => {
 export const addPartialPaymentAggregated = async (req, res) => {
     try {
         const { items, paymentMethod, drawer = "safe" } = req.body;
+        const paymentKey = requestPaymentKey(req);
 
         Logger.info(`🔄 [addPartialPaymentAggregated] Processing aggregated partial payment for bill: ${req.params.id}`, {
             itemsCount: items?.length,
@@ -4281,6 +4448,17 @@ export const addPartialPaymentAggregated = async (req, res) => {
             return res.status(404).json({
                 success: false,
                 message: "الفاتورة غير موجودة",
+            });
+        }
+
+        // نفس مفتاح الدفع = إعادة إرسال لنفس الطلب — لا تُسجَّل مرة ثانية.
+        if (findPaymentByKey(bill, paymentKey)) {
+            await bill.populate(["orders", "sessions", "createdBy", "itemPayments.paidBy", "payments.user"]);
+            return res.json({
+                success: true,
+                duplicated: true,
+                message: "تم تسجيل هذه الدفعة بالفعل",
+                data: bill,
             });
         }
 
@@ -4427,7 +4605,8 @@ export const addPartialPaymentAggregated = async (req, res) => {
                 paidAt: new Date(),
                 paidBy: req.user._id,
                 method: paymentMethod || "cash",
-                drawer: drawer || "safe"
+                drawer: drawer || "safe",
+                idempotencyKey: paymentKey,
             });
 
             totalPaymentAmount += paymentAmount;
@@ -4471,18 +4650,40 @@ export const addPartialPaymentAggregated = async (req, res) => {
         });
 
         // سجل موحد على مستوى الفاتورة (مصدر التقارير) — مرة واحدة لكل طلب
+        const paidBeforePartial = bill.paid;
         bill.paymentHistory.push({
             amount: totalPaymentAmount,
             method: paymentMethod || "cash",
             paidBy: req.user._id,
             type: "partial-items",
             drawer: drawer || "safe",
+            idempotencyKey: paymentKey,
             details: { paidItems: processedItems, paidSessions: [] },
         });
 
         // حفظ الفاتورة
         await bill.save();
         emitBillUpdated(req, bill, "updated", { silent: true });
+
+        // سجل مالي غير قابل للتعديل (append-only) — تدقيق فقط.
+        await recordLedgerEntry({
+            organization: getOrganizationId(req.user),
+            bill: bill._id,
+            billNumber: bill.billNumber || null,
+            kind: "payment",
+            source: "items",
+            amount: totalPaymentAmount,
+            method: paymentMethod || "cash",
+            drawer: drawer || "safe",
+            user: req.user._id,
+            userName: req.user.name || null,
+            deviceId: req.headers?.["x-instance-id"] || null,
+            paidBefore: paidBeforePartial,
+            paidAfter: bill.paid,
+            remainingAfter: bill.remaining,
+            idempotencyKey: paymentKey,
+            meta: { items: processedItems, aggregated: true },
+        });
 
         Logger.info(`📊 [addPartialPaymentAggregated] Bill status after save:`, {
             billId: bill._id,

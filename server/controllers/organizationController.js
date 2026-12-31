@@ -846,8 +846,6 @@ export const generateAndSendDailyReport = async (organizationId, userLocale = 'a
     const { default: Session } = await import('../models/Session.js');
     const { default: Cost } = await import('../models/Cost.js');
     const { default: MenuItem } = await import('../models/MenuItem.js');
-    const { sendDailyReport, sendMonthlyReport } = await import('../utils/email.js');
-    const { generateDailyReportPDF } = await import('../utils/pdfGenerator.js');
 
     const startTimeStr = organization.reportSettings?.dailyReportStartTime || "08:00";
     const [startHour, startMinute] = startTimeStr.split(':').map(Number);
@@ -1040,8 +1038,6 @@ export const generateAndSendDailyReport = async (organizationId, userLocale = 'a
                      إلى ${startTimeStr} يوم ${endOfReport.toLocaleDateString(userLocale, {weekday: 'long', day: 'numeric', month: 'long'})}`,
     };
 
-    const pdfBuffer = await generateDailyReportPDF(reportData);
-
     const owner = await User.findById(organization.owner).select('preferences').lean();
     const ownerLanguage = owner?.preferences?.language || 'ar';
     const organizationCurrency = organization.currency || 'EGP';
@@ -1188,19 +1184,57 @@ export const generateAndSendDailyReport = async (organizationId, userLocale = 'a
     // Group recipients by scope: the default (full) group reuses the pipeline
     // above byte-for-byte; custom groups get filtered mini-reports below.
     const { groupRecipients, scopeKey } = await import('../utils/dailyReportBuilder.js');
+    const {
+        enqueueReport,
+        buildRunKey,
+        buildReportKey,
+        dateAnchor,
+    } = await import('../services/reportDelivery.js');
     const FULL_KEY = 'ALL|1|1|1|1';
     const allGroups = groupRecipients(reportEmails, ownerLanguage);
     const defaultGroup = (allGroups.find(g => scopeKey(g.scope) === FULL_KEY)?.recipients) || [];
     const customGroups = allGroups.filter(g => scopeKey(g.scope) !== FULL_KEY);
 
-    await sendDailyReport(reportData, defaultGroup, pdfBuffer, ownerLanguage, organizationCurrency, payrollSummaryData, allEmployeesPDFData);
+    const runKey = buildRunKey({
+        kind: 'daily',
+        organizationId,
+        periodAnchor: dateAnchor(endOfReport),
+    });
+
+    let emailsSent = 0;
+    const deliveries = [];
+
+    // يُحفظ التقرير في الـ Outbox أولًا، ثم يُرسل فورًا لو الشبكة متاحة.
+    // لو الإنترنت مقطوع يبقى محفوظًا ويعيد العامل الدوري المحاولة تلقائيًا.
+    if (defaultGroup.length > 0) {
+        try {
+            const delivery = await enqueueReport({
+                organizationId,
+                kind: 'daily',
+                runKey,
+                reportKey: buildReportKey({ runKey, scope: FULL_KEY }),
+                recipients: defaultGroup,
+                payload: {
+                    reportData,
+                    ownerLanguage,
+                    currency: organizationCurrency,
+                    payrollSummaryData,
+                    allEmployeesPDFData,
+                },
+                periodStart: startOfReport,
+                periodEnd: endOfReport,
+            });
+            deliveries.push(delivery);
+            emailsSent += delivery.sent || 0;
+        } catch (deliveryError) {
+            console.error('❌ Failed to enqueue default daily report:', deliveryError);
+        }
+    }
 
     // Per-recipient mini-reports: groups with custom scope get their own
     // filtered build (shared builder) + payroll only when wanted.
-    let customSent = 0;
     if (customGroups.length > 0) {
         const { buildDailyReportData, buildPayrollBlock } = await import('../utils/dailyReportBuilder.js');
-        const { generateDailyReportPDF: genPdf } = await import('../utils/pdfGenerator.js');
         const menuItemMap = {};
         menuItems.forEach(item => { menuItemMap[item.name] = item; });
         for (const group of customGroups) {
@@ -1214,23 +1248,33 @@ export const generateAndSendDailyReport = async (organizationId, userLocale = 'a
                 if (group.scope.includeEmployees) {
                     ({ payrollSummaryData: ppay, allEmployeesPDFData: pemp } = await buildPayrollBlock(organizationId, organization.name));
                 }
-                const pdf = await genPdf(scoped);
-                const results = await sendDailyReport(scoped, group.recipients, pdf, ownerLanguage, organizationCurrency, ppay, pemp);
-                if (Array.isArray(results)) customSent += results.filter(r => r?.success).length;
+                const delivery = await enqueueReport({
+                    organizationId,
+                    kind: 'daily',
+                    runKey,
+                    reportKey: buildReportKey({ runKey, scope: scopeKey(group.scope) }),
+                    recipients: group.recipients,
+                    payload: {
+                        reportData: scoped,
+                        ownerLanguage,
+                        currency: organizationCurrency,
+                        payrollSummaryData: ppay,
+                        allEmployeesPDFData: pemp,
+                    },
+                    periodStart: startOfReport,
+                    periodEnd: endOfReport,
+                });
+                deliveries.push(delivery);
+                emailsSent += delivery.sent || 0;
             } catch (groupError) {
                 console.error(`❌ Failed scoped report group:`, groupError);
             }
         }
     }
 
-    if (!organization.reportSettings) {
-        organization.reportSettings = {};
-    }
-    organization.reportSettings.lastReportSentAt = new Date();
-
     // Monthly report (1st of month only, once per calendar month): same
-    // per-recipient mini-report semantics. Previously monthly lived only in
-    // the manual button AND passed recipient objects as `to:` (silent fail).
+    // per-recipient mini-report semantics. lastMonthlyReportSentAt is now
+    // written only after every monthly delivery in the run is confirmed.
     let monthlySentCount = 0;
     try {
         const nowMonthly = new Date();
@@ -1253,22 +1297,22 @@ export const generateAndSendDailyReport = async (organizationId, userLocale = 'a
                 ownerLanguage,
                 findReportEligibleOrders: findMonthlyOrders,
             });
-            if (monthlySentCount > 0) {
-                organization.reportSettings.lastMonthlyReportSentAt = new Date();
-            }
         }
     } catch (monthlyError) {
         console.error('❌ Scheduled monthly report failed:', monthlyError);
     }
 
-    await organization.save();
-
     return {
         success: true,
-        emailsSent: defaultGroup.length + customSent,
+        emailsSent,
         monthlySent: monthlySentCount,
         emails: reportEmails,
-        reportData: reportData
+        reportData: reportData,
+        deliveries: deliveries.map((delivery) => ({
+            status: delivery.status || delivery.reason || 'pending',
+            sent: delivery.sent || 0,
+            failed: delivery.failed || 0,
+        })),
     };
 };
 
@@ -1327,8 +1371,6 @@ export const sendReportNow = async (req, res) => {
         const { default: Session } = await import('../models/Session.js');
         const { default: Cost } = await import('../models/Cost.js');
         const { default: MenuItem } = await import('../models/MenuItem.js');
-        const { sendDailyReport } = await import('../utils/email.js');
-        const { generateDailyReportPDF } = await import('../utils/pdfGenerator.js');
 
         // Get the configured start time
         const startTimeStr = organization.reportSettings?.dailyReportStartTime || "08:00";
@@ -1532,9 +1574,6 @@ export const sendReportNow = async (req, res) => {
                          إلى ${startTimeStr} يوم ${endOfReport.toLocaleDateString(userLocale, {weekday: 'long', day: 'numeric', month: 'long'})}`,
         };
 
-        // Generate PDF
-        const pdfBuffer = await generateDailyReportPDF(reportData);
-
         // Get organization owner's language and currency preferences
         const owner = await User.findById(organization.owner).select('preferences').lean();
         const ownerLanguage = owner?.preferences?.language || 'ar';
@@ -1681,15 +1720,50 @@ export const sendReportNow = async (req, res) => {
 
         // Send report via email with PDF attachment (grouped per-recipient scope;
         // the default group reuses the full pipeline above byte-for-byte).
+        // كل تقرير يُحفظ في الـ Outbox أولًا ثم يُرسل/يُعاد تلقائيًا.
         const { groupRecipients: groupRecipientsNow, scopeKey: scopeKeyNow } = await import('../utils/dailyReportBuilder.js');
+        const {
+            enqueueReport: enqueueNow,
+            buildRunKey: buildRunKeyNow,
+            buildReportKey: buildReportKeyNow,
+            dateAnchor: dateAnchorNow,
+        } = await import('../services/reportDelivery.js');
         const FULL_KEY_NOW = 'ALL|1|1|1|1';
         const allGroupsNow = groupRecipientsNow(reportEmails, ownerLanguage);
         const defaultGroupNow = (allGroupsNow.find(g => scopeKeyNow(g.scope) === FULL_KEY_NOW)?.recipients) || [];
         const customGroupsNow = allGroupsNow.filter(g => scopeKeyNow(g.scope) !== FULL_KEY_NOW);
-        await sendDailyReport(reportData, defaultGroupNow, pdfBuffer, ownerLanguage, organizationCurrency, payrollSummaryData, allEmployeesPDFData);
+        const runKeyNow = buildRunKeyNow({
+            kind: 'daily',
+            organizationId,
+            periodAnchor: dateAnchorNow(endOfReport),
+        });
+        const deliveriesNow = [];
+
+        if (defaultGroupNow.length > 0) {
+            try {
+                deliveriesNow.push(await enqueueNow({
+                    organizationId,
+                    kind: 'daily',
+                    runKey: runKeyNow,
+                    reportKey: buildReportKeyNow({ runKey: runKeyNow, scope: FULL_KEY_NOW }),
+                    recipients: defaultGroupNow,
+                    payload: {
+                        reportData,
+                        ownerLanguage,
+                        currency: organizationCurrency,
+                        payrollSummaryData,
+                        allEmployeesPDFData,
+                    },
+                    periodStart: startOfReport,
+                    periodEnd: endOfReport,
+                }));
+            } catch (enqueueError) {
+                console.error('❌ Failed to enqueue daily report (send-now):', enqueueError);
+            }
+        }
+
         if (customGroupsNow.length > 0) {
             const { buildDailyReportData: buildScoped, buildPayrollBlock: buildPayrollNow } = await import('../utils/dailyReportBuilder.js');
-            const { generateDailyReportPDF: genPdfNow } = await import('../utils/pdfGenerator.js');
             const menuItemMapNow = {};
             menuItems.forEach(item => { menuItemMapNow[item.name] = item; });
             for (const group of customGroupsNow) {
@@ -1703,17 +1777,47 @@ export const sendReportNow = async (req, res) => {
                     if (group.scope.includeEmployees) {
                         ({ payrollSummaryData: ppay, allEmployeesPDFData: pemp } = await buildPayrollNow(organizationId, organization.name));
                     }
-                    const pdf = await genPdfNow(scoped);
-                    await sendDailyReport(scoped, group.recipients, pdf, ownerLanguage, organizationCurrency, ppay, pemp);
+                    deliveriesNow.push(await enqueueNow({
+                        organizationId,
+                        kind: 'daily',
+                        runKey: runKeyNow,
+                        reportKey: buildReportKeyNow({ runKey: runKeyNow, scope: scopeKeyNow(group.scope) }),
+                        recipients: group.recipients,
+                        payload: {
+                            reportData: scoped,
+                            ownerLanguage,
+                            currency: organizationCurrency,
+                            payrollSummaryData: ppay,
+                            allEmployeesPDFData: pemp,
+                        },
+                        periodStart: startOfReport,
+                        periodEnd: endOfReport,
+                    }));
                 } catch (groupError) {
                     console.error(`❌ Failed scoped report group (send-now):`, groupError);
                 }
             }
         }
 
+        const deliveryStatusOf = (delivery) =>
+            delivery?.status ||
+            (delivery?.reason === 'already-sent' ? 'sent' : delivery?.reason || 'pending');
+        const pendingStatuses = new Set(['pending', 'partial']);
+        const emailsSentNow = deliveriesNow.reduce((sum, d) => sum + (d.sent || 0), 0);
+        const emailsPendingNow = deliveriesNow.reduce(
+            (sum, d) => sum + (pendingStatuses.has(deliveryStatusOf(d)) ? d.failed || 0 : 0),
+            0
+        );
+        const emailsFailedNow = deliveriesNow.reduce(
+            (sum, d) => sum + (['failed', 'expired'].includes(deliveryStatusOf(d)) ? d.failed || 0 : 0),
+            0
+        );
+        const hasPendingNow = deliveriesNow.some(d => pendingStatuses.has(deliveryStatusOf(d)));
+        const allSentNow = deliveriesNow.length > 0 && deliveriesNow.every(d => deliveryStatusOf(d) === 'sent');
+
         // Monthly report (1st of month, once per calendar month): same grouped
-        // mini-report semantics as the scheduled flow ( deduped via
-        // lastMonthlyReportSentAt so manual + scheduled can't double-send).
+        // mini-report semantics as the scheduled flow (deduped via the outbox
+        // run key so manual + scheduled can't double-send).
         const today = new Date();
         const isFirstDayOfMonth = today.getDate() === 1;
         let monthlySent = false;
@@ -1738,11 +1842,7 @@ export const sendReportNow = async (req, res) => {
                     ownerLanguage,
                     findReportEligibleOrders: findMonthlyOrdersNow,
                 });
-                if (mSent > 0) {
-                    if (!organization.reportSettings) organization.reportSettings = {};
-                    organization.reportSettings.lastMonthlyReportSentAt = new Date();
-                    await organization.save();
-                }
+                // lastMonthlyReportSentAt يُكتب داخل خدمة التسليم بعد نجاح كل المستلمين
                 monthlySent = mSent > 0;
                 Logger.info(`✅ Monthly reports sent: ${mSent}`);
             } catch (monthlyError) {
@@ -1751,16 +1851,30 @@ export const sendReportNow = async (req, res) => {
             }
         }
 
+        const message = allSentNow
+            ? monthlySent
+                ? `تم إرسال التقرير اليومي والشهري بنجاح إلى ${emailsSentNow} إيميل`
+                : `تم إرسال التقرير اليومي بنجاح إلى ${emailsSentNow} إيميل`
+            : hasPendingNow
+                ? 'تم حفظ التقرير في قائمة الانتظار وسيُرسل تلقائيًا عند عودة الاتصال بالإنترنت'
+                : 'تعذر إرسال التقرير — راجع حالة تسليم التقارير';
+
         res.json({
             success: true,
-            message: monthlySent 
-                ? `تم إرسال التقرير اليومي والشهري بنجاح إلى ${reportEmails.length} إيميل`
-                : `تم إرسال التقرير اليومي بنجاح إلى ${reportEmails.length} إيميل`,
+            message,
             data: {
-                emailsSent: reportEmails.length,
+                emailsSent: emailsSentNow,
+                emailsPending: emailsPendingNow,
+                emailsFailed: emailsFailedNow,
                 emails: reportEmails,
                 reportPeriod: reportData.reportPeriod,
                 monthlySent: monthlySent,
+                deliveryStatus: allSentNow ? 'sent' : hasPendingNow ? 'pending' : 'failed',
+                deliveries: deliveriesNow.map((delivery) => ({
+                    status: deliveryStatusOf(delivery),
+                    sent: delivery.sent || 0,
+                    failed: delivery.failed || 0,
+                })),
                 summary: {
                     totalRevenue: reportData.totalRevenue,
                     totalOrders: reportData.totalOrders,
@@ -1774,6 +1888,134 @@ export const sendReportNow = async (req, res) => {
         res.status(500).json({
             success: false,
             message: "حدث خطأ أثناء إرسال التقرير",
+            error: error.message,
+        });
+    }
+};
+
+// @desc    حالة تسليم تقارير البريد (الطابور + الاتصال)
+// @route   GET /api/organization/report-delivery
+// @access  Private (Owner or Authorized Managers)
+export const getReportDeliveryStatus = async (req, res) => {
+    try {
+        const organizationId = req.user.organization?._id || req.user.organization;
+
+        if (!organizationId) {
+            return res.status(400).json({
+                success: false,
+                message: "المستخدم غير مرتبط بأي منشأة",
+            });
+        }
+
+        const organization = await Organization.findById(organizationId);
+        if (!organization) {
+            return res.status(404).json({
+                success: false,
+                message: "المنشأة غير موجودة",
+            });
+        }
+
+        const isOwner = isOrgOwner(organization, req.user);
+        const isAuthorized = includesUser(organization.reportSettings?.authorizedToManageReports, req.user);
+        if (!isOwner && !isAuthorized) {
+            return res.status(403).json({
+                success: false,
+                message: "ليس لديك صلاحية لعرض حالة التقارير",
+            });
+        }
+
+        const { getReportDeliveryStatus: getStatus } = await import('../services/reportDelivery.js');
+        const data = await getStatus(organizationId);
+
+        res.json({ success: true, data });
+    } catch (error) {
+        console.error('Error getting report delivery status:', error);
+        res.status(500).json({
+            success: false,
+            message: "تعذر جلب حالة تسليم التقارير",
+            error: error.message,
+        });
+    }
+};
+
+// @desc    إعادة محاولة إرسال تقرير معلّق الآن (يدويًا)
+// @route   POST /api/organization/report-delivery/:id/retry
+// @access  Private (Owner or Authorized Managers)
+export const retryReportDelivery = async (req, res) => {
+    try {
+        const organizationId = req.user.organization?._id || req.user.organization;
+
+        if (!organizationId) {
+            return res.status(400).json({
+                success: false,
+                message: "المستخدم غير مرتبط بأي منشأة",
+            });
+        }
+
+        const organization = await Organization.findById(organizationId);
+        if (!organization) {
+            return res.status(404).json({
+                success: false,
+                message: "المنشأة غير موجودة",
+            });
+        }
+
+        const isOwner = isOrgOwner(organization, req.user);
+        const isAuthorized = includesUser(organization.reportSettings?.authorizedToManageReports, req.user);
+        if (!isOwner && !isAuthorized) {
+            return res.status(403).json({
+                success: false,
+                message: "ليس لديك صلاحية لإعادة إرسال التقارير",
+            });
+        }
+
+        const { default: EmailOutbox } = await import('../models/EmailOutbox.js');
+        const job = await EmailOutbox.findOne({
+            _id: req.params.id,
+            organization: organizationId,
+        });
+
+        if (!job) {
+            return res.status(404).json({
+                success: false,
+                message: "التقرير غير موجود في قائمة الانتظار",
+            });
+        }
+
+        const { retryOutboxNow } = await import('../services/reportDelivery.js');
+        const result = await retryOutboxNow(job._id);
+
+        const status =
+            result.status ||
+            result.outbox?.status ||
+            (result.skipped ? result.reason : 'pending');
+        const recipients = result.outbox?.recipients || [];
+        const sent = recipients.filter((r) => r.status === 'sent').length;
+        const failed = recipients.filter((r) => r.status !== 'sent').length;
+
+        const message =
+            status === 'sent'
+                ? `تم إرسال التقرير بنجاح إلى ${sent} إيميل`
+                : status === 'pending' || status === 'partial'
+                    ? 'لا يوجد اتصال بالإنترنت حاليًا — سيبقى التقرير في الانتظار وسيُرسل تلقائيًا'
+                    : 'تعذر إرسال التقرير — تحقق من إعدادات البريد';
+
+        res.json({
+            success: true,
+            message,
+            data: {
+                status,
+                emailsSent: sent,
+                emailsFailed: failed,
+                lastError: result.outbox?.lastError,
+                nextRetryAt: result.outbox?.nextRetryAt,
+            },
+        });
+    } catch (error) {
+        console.error('Error retrying report delivery:', error);
+        res.status(500).json({
+            success: false,
+            message: "تعذر إعادة محاولة إرسال التقرير",
             error: error.message,
         });
     }

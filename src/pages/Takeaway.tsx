@@ -484,6 +484,7 @@ const Takeaway = () => {
       const res: any = await (api as any).addPayment(id, { amount, method, drawer, reference: method === 'e_wallet' ? t('takeaway.payment.eWalletReference') : undefined });
       applyBill(id, res?.success ? res.data : null);
       if (res?.success) showNotification(t('takeaway.notifications.collected'), 'success');
+      else showNotification(res?.message || t('takeaway.notifications.collectFailed'), 'error');
       // أتمتة الطباعة حسب نوع الفاتورة (تيك أوي) — عند اكتمال السداد
       await autoPrintPaidBill(res?.success ? res.data : null);
     } catch (e: any) { showNotification(e?.message || t('takeaway.notifications.collectFailed'), 'error'); refreshSingleBill?.({ _id: id }); }
@@ -515,6 +516,8 @@ const Takeaway = () => {
         showNotification(t('takeaway.notifications.collected'), 'success');
         // أتمتة الطباعة حسب النوع — عند اكتمال السداد فقط
         await autoPrintPaidBill(res.data);
+      } else {
+        showNotification(res?.message || t('takeaway.notifications.collectFailed'), 'error');
       }
     } catch (e: any) { showNotification(e?.message || t('takeaway.notifications.collectFailed'), 'error'); refreshSingleBill?.({ _id: b._id || b.id }); }
     finally { setMProcessing(false); }
@@ -535,8 +538,19 @@ const Takeaway = () => {
     setMProcessing(true);
     try {
       const r1: any = await (api as any).addPayment(id, { amount: a1, method: method1, drawer });
+      if (!r1?.success) {
+        showNotification(r1?.message || t('takeaway.notifications.collectFailed'), 'error');
+        refreshSingleBill?.({ _id: id });
+        return;
+      }
       const r2: any = await (api as any).addPayment(id, { amount: a2, method: method2, drawer });
-      const nb = r2?.success ? r2.data : r1?.data;
+      if (!r2?.success) {
+        // الجزء الأول تحصّل فعلًا — نعرض سبب فشل الثاني ونحدث الحالة من السيرفر
+        showNotification(r2?.message || t('takeaway.notifications.collectFailed'), 'error');
+        refreshSingleBill?.({ _id: id });
+        return;
+      }
+      const nb = r2.data;
       applyBill(id, nb || null);
       if (nb) {
         setManageBill(nb);

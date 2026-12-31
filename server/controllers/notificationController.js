@@ -401,11 +401,18 @@ export const cleanExpiredNotifications = async (req, res) => {
     }
 };
 
-export const sendSubscriptionNotification = async (organization, userId, message) => {
+export const sendSubscriptionNotification = async (organization, userId, message, translations = {}) => {
     try {
         await Notification.create({
             title: "تحديث الاشتراك",
             message,
+            metadata: {
+                translations: {
+                    ar: { title: "تحديث الاشتراك", message },
+                    en: { title: "Subscription update", message: translations.en || message },
+                    fr: { title: "Mise à jour de l'abonnement", message: translations.fr || message },
+                },
+            },
             type: "success",
             category: "billing",
             priority: "high",

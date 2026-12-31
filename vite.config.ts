@@ -1,10 +1,11 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import compression from 'vite-plugin-compression';
 
 // https://vitejs.dev/config/
 // ختم البناء: تاريخ/وقت كل build — يظهر في اشعاراتى لقطع لخبطة النسخ (أي جهاز يعرض ختمه)
-const BUILD_ID = new Date().toISOString().slice(0, 16).replace('T', ' ');
+// الثواني مضمّنة: نسختان في نفس الدقيقة كانتا تعطيان نفس الختم فلا يكتشف التحديث.
+const BUILD_ID = new Date().toISOString().slice(0, 19).replace('T', ' ');
 export default defineConfig({
   root: '.',
   define: {
@@ -12,6 +13,24 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    {
+      // Emits dist/version.json so a running client can detect that the
+      // server has been updated (new BUILD_ID) and offer a non-forced reload.
+      // Served with no-store by the server; not part of any sync/DB flow.
+      name: 'emit-build-version',
+      apply: 'build' as const,
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'version.json',
+          source: JSON.stringify(
+            { buildId: BUILD_ID, builtAt: new Date().toISOString() },
+            null,
+            2
+          ),
+        });
+      },
+    },
     compression({
       algorithm: 'gzip',
       ext: '.gz',
@@ -49,6 +68,22 @@ export default defineConfig({
   },
   optimizeDeps: {
     exclude: ['lucide-react'],
+  },
+  test: {
+    // Only run the project's own tests. The repo contains build outputs,
+    // agent worktrees (.kilo) and packaged apps that may contain stale copies.
+    include: [
+      'src/**/*.{test,spec}.{ts,tsx}',
+      'server/**/*.{test,spec}.{js,mjs}',
+    ],
+    exclude: [
+      '**/node_modules/**',
+      '**/.kilo/**',
+      '**/desktop/**',
+      '**/mobile/**',
+      '**/dist/**',
+      '**/backups/**',
+    ],
   },
   build: {
     chunkSizeWarningLimit: 1000,

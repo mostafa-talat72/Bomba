@@ -1,6 +1,9 @@
 import DeliveryCustomer from "../models/DeliveryCustomer.js";
 import Bill from "../models/Bill.js";
-import { organizationFilter } from "../utils/organization.js";
+import Organization from "../models/Organization.js";
+import { organizationFilter, getOrganizationId } from "../utils/organization.js";
+import { buildCustomersPdf, buildCustomersExcel } from "../services/customerExportService.js";
+import { resolveMenuItemIds, matchingOrderIds } from "../utils/menuFilter.js";
 
 function digits(phone) {
     return String(phone || "").replace(/\D/g, "");
@@ -21,6 +24,37 @@ function fullVariantsOf(canonical) {
         out.add("0020" + canonical.slice(1));
     }
     return Array.from(out);
+}
+
+// فلتر المنيو للدليل/التصدير: فواتير الأصناف المطابقة مجمعة برقم الهاتف الموحّد.
+// null = لا يوجد فلتر مينيو في الطلب.
+async function loadMenuMatchingBills(orgFilter, query) {
+    const menuItemIds = await resolveMenuItemIds(orgFilter, query || {});
+    if (menuItemIds === null) return null;
+    if (menuItemIds.length === 0) return { byCanonical: new Map(), bills: [] };
+    const orderIds = await matchingOrderIds(orgFilter, menuItemIds);
+    const bills = await Bill.find({
+        ...orgFilter,
+        status: { $ne: "cancelled" },
+        $or: [
+            { orders: { $in: orderIds } },
+            { "itemPayments.menuItemId": { $in: menuItemIds } },
+        ],
+    })
+        .select("customerPhone deliveryInfo.phone total createdAt")
+        .lean();
+    const byCanonical = new Map();
+    for (const b of bills) {
+        const key = canonicalPhone(b?.deliveryInfo?.phone || b?.customerPhone);
+        if (!key) continue;
+        const agg = byCanonical.get(key) || { orders: 0, total: 0, lastAt: null };
+        agg.orders += 1;
+        agg.total += Number(b.total) || 0;
+        const at = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+        if (at && (!agg.lastAt || at > agg.lastAt)) agg.lastAt = at;
+        byCanonical.set(key, agg);
+    }
+    return { byCanonical, bills };
 }
 
 // GET /api/delivery-customers/search?q=011...
@@ -88,14 +122,31 @@ export const getCustomersDirectory = async (req, res) => {
             filter.$or = or;
         }
 
-        const [total, docs] = await Promise.all([
-            DeliveryCustomer.countDocuments(filter),
-            DeliveryCustomer.find(filter)
-                .sort({ updatedAt: -1 })
-                .skip((page - 1) * limit)
-                .limit(limit)
-                .lean(),
-        ]);
+        // فلتر المنيو: العملاء الذين لديهم فواتير بأصناف مطابقة (وإحصائياتهم من تلك
+        // الفواتير فقط) — بدون فلتر يبقى السلوك السابق كما هو.
+        const menuMatch = await loadMenuMatchingBills(orgFilter, req.query);
+        const menuActive = menuMatch !== null;
+        let menuFilteredCanonical = null;
+
+        let total, docs;
+        if (menuActive) {
+            const filteredDocs = (await DeliveryCustomer.find(filter).sort({ updatedAt: -1 }).lean())
+                .filter((doc) => menuMatch.byCanonical.has(canonicalPhone(doc.phoneDigits || doc.phone)));
+            total = filteredDocs.length;
+            docs = filteredDocs.slice((page - 1) * limit, page * limit);
+            menuFilteredCanonical = new Set(
+                filteredDocs.map((doc) => canonicalPhone(doc.phoneDigits || doc.phone))
+            );
+        } else {
+            [total, docs] = await Promise.all([
+                DeliveryCustomer.countDocuments(filter),
+                DeliveryCustomer.find(filter)
+                    .sort({ updatedAt: -1 })
+                    .skip((page - 1) * limit)
+                    .limit(limit)
+                    .lean(),
+            ]);
+        }
 
         // إحصائيات الفواتير للصفحة الحالية (استعلام واحد، مطابقة عبر الصيغ).
         const variantSet = new Set();
@@ -105,8 +156,9 @@ export const getCustomersDirectory = async (req, res) => {
             }
         }
         const variants = Array.from(variantSet);
-        const byCanonical = new Map();
-        if (variants.length > 0) {
+        // مع فلتر المينيو: الإحصائيات من فواتير الأصناف المطابقة فقط (محسوبة مسبقًا).
+        const byCanonical = menuActive ? menuMatch.byCanonical : new Map();
+        if (!menuActive && variants.length > 0) {
             const bills = await Bill.find({
                 ...orgFilter,
                 status: { $ne: "cancelled" },
@@ -141,10 +193,14 @@ export const getCustomersDirectory = async (req, res) => {
 
         // ملخص عام: نفس نطاق الصفوف — فواتير العملاء المسجلين فقط (كل السجل لا الصفحة).
         // (كان يحسب كل فاتورة بها أي هاتف — صالة/تيك أوي غير مسجلين — فلا يطابق مجموع الصفوف)
-        const [customerCount, allDocs] = await Promise.all([
-            DeliveryCustomer.countDocuments(orgFilter),
-            DeliveryCustomer.find(orgFilter).select("phoneDigits phone").lean(),
-        ]);
+        // مع فلتر المينيو يُحسب الملخص من النتائج المُصفّاة وفواتيرها المطابقة فقط (أدناه).
+        let customerCount = 0, allDocs = [];
+        if (!menuActive) {
+            [customerCount, allDocs] = await Promise.all([
+                DeliveryCustomer.countDocuments(orgFilter),
+                DeliveryCustomer.find(orgFilter).select("phoneDigits phone").lean(),
+            ]);
+        }
         const allVariantSet = new Set();
         for (const d of allDocs) {
             for (const v of fullVariantsOf(canonicalPhone(d.phoneDigits || d.phone))) allVariantSet.add(v);
@@ -168,8 +224,21 @@ export const getCustomersDirectory = async (req, res) => {
             sumOrders = Number(sumAgg?.[0]?.orders) || 0;
             sumRevenue = Math.round((Number(sumAgg?.[0]?.revenue) || 0) * 100) / 100;
         }
-        const orders = sumOrders;
-        const revenue = sumRevenue;
+        let orders = sumOrders;
+        let revenue = sumRevenue;
+        let summaryCustomers = customerCount;
+        if (menuActive) {
+            summaryCustomers = total;
+            orders = 0;
+            revenue = 0;
+            for (const b of menuMatch.bills) {
+                const key = canonicalPhone(b?.deliveryInfo?.phone || b?.customerPhone);
+                if (!key || !menuFilteredCanonical?.has(key)) continue;
+                orders += 1;
+                revenue += Number(b.total) || 0;
+            }
+            revenue = Math.round(revenue * 100) / 100;
+        }
 
         res.json({
             success: true,
@@ -178,7 +247,7 @@ export const getCustomersDirectory = async (req, res) => {
             page,
             pages: Math.max(1, Math.ceil(total / limit)),
             summary: {
-                customers: customerCount,
+                customers: summaryCustomers,
                 orders,
                 revenue,
                 avg: orders > 0 ? Math.round((revenue / orders) * 100) / 100 : 0,
@@ -277,5 +346,119 @@ export const deleteDeliveryCustomer = async (req, res) => {
         res.json({ success: true });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// ── تصدير دليل العملاء (PDF / Excel) ─────────────────────────────────────────
+
+// يجمع نفس بيانات الدليل مع فلتر البحث الحالي (بدون ترقيم صفحات).
+async function loadCustomersExportContext(req) {
+    const orgFilter = { ...organizationFilter(req.user) };
+    const filter = { ...orgFilter };
+    const search = String(req.query.search || "").trim();
+
+    if (search) {
+        const d = digits(search);
+        const or = [];
+        if (d.length >= 2) or.push({ phoneDigits: { $regex: d } });
+        const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        or.push({ customerName: { $regex: escaped, $options: "i" } });
+        or.push({ address: { $regex: escaped, $options: "i" } });
+        filter.$or = or;
+    }
+
+    const [allDocs, organization] = await Promise.all([
+        DeliveryCustomer.find(filter)
+            .select("customerName phone address phoneDigits")
+            .lean(),
+        Organization.findById(getOrganizationId(req.user))
+            .select("name timezone")
+            .lean(),
+    ]);
+
+    // نفس فلتر المينيو المعروض في الدليل — التصدير يطابق القائمة الظاهرة.
+    const menuMatch = await loadMenuMatchingBills(orgFilter, req.query);
+    const docs = menuMatch
+        ? allDocs.filter((doc) => menuMatch.byCanonical.has(canonicalPhone(doc.phoneDigits || doc.phone)))
+        : allDocs;
+
+    const timezone = organization?.timezone || "Africa/Cairo";
+    let dateLabel;
+    try {
+        dateLabel = new Intl.DateTimeFormat("en-GB", {
+            timeZone: timezone,
+            day: "2-digit",
+            month: "2-digit",
+            year: "numeric",
+        }).format(new Date());
+    } catch {
+        dateLabel = new Date().toLocaleDateString("en-GB");
+    }
+
+    return {
+        docs,
+        search,
+        organizationName: organization?.name || "",
+        dateLabel,
+    };
+}
+
+function sendCustomersExport(res, { buffer, filename, contentType, count }) {
+    res.setHeader("Content-Type", contentType);
+    res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`
+    );
+    res.setHeader("X-Export-Count", String(count));
+    res.setHeader("Access-Control-Expose-Headers", "Content-Disposition, X-Export-Count");
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(buffer);
+}
+
+// GET /api/delivery-customers/export/pdf?search=
+export const exportCustomersPdf = async (req, res) => {
+    try {
+        const { docs, search, organizationName, dateLabel } = await loadCustomersExportContext(req);
+        if (!docs.length) {
+            return res.status(404).json({ success: false, message: "لا يوجد عملاء للتصدير" });
+        }
+        const buffer = await buildCustomersPdf({ docs, organizationName, dateLabel, search });
+        const filename = `customers-${dateLabel.replace(/\//g, "-")}.pdf`;
+        return sendCustomersExport(res, {
+            buffer,
+            filename,
+            contentType: "application/pdf",
+            count: docs.length,
+        });
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: "تعذر تصدير قائمة العملاء كـ PDF",
+            error: error.message,
+        });
+    }
+};
+
+// GET /api/delivery-customers/export/excel?search=
+export const exportCustomersExcel = async (req, res) => {
+    try {
+        const { docs, search, organizationName, dateLabel } = await loadCustomersExportContext(req);
+        if (!docs.length) {
+            return res.status(404).json({ success: false, message: "لا يوجد عملاء للتصدير" });
+        }
+        const buffer = await buildCustomersExcel({ docs, organizationName, dateLabel, search });
+        const filename = `customers-${dateLabel.replace(/\//g, "-")}.xlsx`;
+        return sendCustomersExport(res, {
+            buffer,
+            filename,
+            contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            count: docs.length,
+        });
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: "تعذر تصدير قائمة العملاء كـ Excel",
+            error: error.message,
+        });
     }
 };

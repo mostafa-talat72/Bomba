@@ -6,16 +6,19 @@ import InventoryItem from "../models/InventoryItem.js";
 import MenuItem from "../models/MenuItem.js";
 import MenuCategory from "../models/MenuCategory.js";
 import MenuSection from "../models/MenuSection.js";
+import Organization from "../models/Organization.js";
 import mongoose from "mongoose";
 import { getDateRange } from "../utils/helpers.js";
 import { orgTzFromReq } from "../utils/tzDay.js";
 // منطقة المنشأة للفلاتر الزمنية (كاش دقيقة) — تُمرر لـ getDateRange
 const reqTz = (req) => orgTzFromReq(req).catch(() => null);
 import {
-    exportToExcel,
-    exportToPDF,
-    generateFilename,
-} from "../utils/exportUtils.js";
+    buildReportPdf,
+    buildReportExcel,
+    buildReportModel,
+    createExportContext,
+    REPORT_TITLES,
+} from "../services/reportExportService.js";
 import { getUserLocale } from "../utils/localeHelper.js";
 import { getReportEligibleOrderIds } from "../utils/reportOrderFilter.js";
 import { getOrganizationId } from "../utils/organization.js";
@@ -637,25 +640,12 @@ export const getSessionsReport = async (req, res) => {
 //          used to build locally with processOrdersAndSessions)
 // @route   GET /api/reports/consumption?startDate&endDate
 // @access  Private
-export const getConsumptionReport = async (req, res) => {
-    try {
-        const organization = getOrganizationId(req.user);
-        const { startDate: rawStart, endDate: rawEnd } = req.query;
-        if (!rawStart || !rawEnd) {
-            return res.status(400).json({
-                success: false,
-                message: "startDate و endDate مطلوبان",
-            });
-        }
-        const startDate = new Date(rawStart);
-        const endDate = new Date(rawEnd);
-        if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
-            return res.status(400).json({
-                success: false,
-                message: "صيغة التاريخ غير صالحة",
-            });
-        }
-
+/**
+ * التجميع الخادمي لتقرير الاستهلاك — مشترك بين العرض والتصدير.
+ * @returns {{ data: Object, discounts: Object, sectionDiscounts: Object }}
+ */
+const computeConsumptionReport = async (organizationInput, startDate, endDate) => {
+    const organization = organizationInput;
         // Server-side mirror of the client's getId() (src/utils/id.ts):
         // canonical string for _id / id / ObjectId / populated-object refs.
         const toIdString = (v) => {
@@ -945,8 +935,7 @@ export const getConsumptionReport = async (req, res) => {
             if (itemsBySection[section].length === 0) delete itemsBySection[section];
         });
 
-        res.json({
-            success: true,
+        return {
             data: itemsBySection,
             discounts: {
                 fixedDiscount: totalFixedDiscount || 0,
@@ -954,7 +943,28 @@ export const getConsumptionReport = async (req, res) => {
                 totalDiscounts: (totalFixedDiscount + totalManualDiscount) || 0,
             },
             sectionDiscounts,
-        });
+        };
+};
+
+export const getConsumptionReport = async (req, res) => {
+    try {
+        const { startDate: rawStart, endDate: rawEnd } = req.query;
+        if (!rawStart || !rawEnd) {
+            return res.status(400).json({
+                success: false,
+                message: "startDate و endDate مطلوبان",
+            });
+        }
+        const startDate = new Date(rawStart);
+        const endDate = new Date(rawEnd);
+        if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+            return res.status(400).json({
+                success: false,
+                message: "صيغة التاريخ غير صالحة",
+            });
+        }
+        const result = await computeConsumptionReport(getOrganizationId(req.user), startDate, endDate);
+        res.json({ success: true, ...result });
     } catch (error) {
         res.status(500).json({
             success: false,
@@ -1166,129 +1176,243 @@ export const getRecentActivity = async (req, res) => {
     }
 };
 
+// ---------- تصدير التقارير (PDF / Excel) — خدمة موحدة ----------
+
+const EXPORT_FILENAME_BASE = {
+    sales: "sales",
+    financial: "financial",
+    inventory: "inventory",
+    sessions: "sessions",
+    peakHours: "peak-hours",
+    staffPerformance: "staff-performance",
+    all: "complete",
+    consumption: "consumption",
+};
+
+const EXPORTABLE_REPORTS = new Set([
+    "sales",
+    "financial",
+    "inventory",
+    "sessions",
+    "peakHours",
+    "staffPerformance",
+    "all",
+]);
+
+function exportFileStamp(startDate, endDate) {
+    const fmt = (value) => {
+        const x = new Date(value);
+        const p = (n) => String(n).padStart(2, "0");
+        return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}`;
+    };
+    return `${fmt(startDate)}_${fmt(endDate)}`;
+}
+
+function sendExportFile(res, { buffer, filename, contentType, count }) {
+    res.setHeader("Content-Type", contentType);
+    res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`
+    );
+    if (Number.isFinite(count)) res.setHeader("X-Export-Count", String(count));
+    res.setHeader("Access-Control-Expose-Headers", "Content-Disposition, X-Export-Count");
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer));
+}
+
+async function loadExportOrganization(req) {
+    return Organization.findById(getOrganizationId(req.user))
+        .select("name currency timezone")
+        .lean()
+        .catch(() => null);
+}
+
+function makeExportContext(org, reportType, startDate, endDate) {
+    return createExportContext({
+        organizationName: org?.name || "",
+        currency: org?.currency || "EGP",
+        timezone: org?.timezone || "Africa/Cairo",
+        startDate,
+        endDate,
+        title: REPORT_TITLES[reportType] || "تقرير",
+    });
+}
+
+/**
+ * يجمع بيانات التقرير المطلوب تصديره (نفس مصادر صفحة التقارير)، بقراءة فقط.
+ */
+async function collectReportExportData(req, reportType) {
+    const filter = { ...req.query };
+    delete filter.reportType;
+    const { startDate, endDate } = getDateRange(filter, await reqTz(req));
+    const orgId = getOrganizationId(req.user);
+    const organization = req.user.organization;
+
+    const periodDuration = endDate - startDate;
+    const previousStartDate = new Date(startDate.getTime() - periodDuration);
+    const previousEndDate = new Date(startDate.getTime() - 1);
+
+    if (reportType === "all") {
+        const [orderIds, prevOrderIds] = await Promise.all([
+            getReportEligibleOrderIds(orgId, { startDate, endDate }),
+            getReportEligibleOrderIds(orgId, { startDate: previousStartDate, endDate: previousEndDate }),
+        ]);
+        const [
+            salesData,
+            previousData,
+            topProductsBySection,
+            peakHours,
+            staffPerformance,
+            playstation,
+            computer,
+            financial,
+            inventory,
+            payments,
+        ] = await Promise.all([
+            getSalesReportData(organization, startDate, endDate, orderIds),
+            getSalesReportData(organization, previousStartDate, previousEndDate, prevOrderIds),
+            getTopProductsBySection(organization, startDate, endDate, orderIds),
+            getPeakHoursData(organization, startDate, endDate, orderIds),
+            getStaffPerformanceData(organization, startDate, endDate, orderIds),
+            getSessionsDataByType(organization, startDate, endDate, "playstation"),
+            getSessionsDataByType(organization, startDate, endDate, "computer"),
+            getFinancialReportData(organization, startDate, endDate),
+            getInventoryReportData(organization),
+            getPaymentsByMethodData(orgId, startDate, endDate, orderIds).catch(() => null),
+        ]);
+
+        return {
+            reportType,
+            startDate,
+            endDate,
+            payments,
+            data: {
+                sales: {
+                    ...salesData,
+                    topProductsBySection,
+                    peakHours,
+                    staffPerformance,
+                    comparison: calculateComparison(salesData, previousData),
+                },
+                sessions: { playstation, computer },
+                financial,
+                inventory,
+            },
+            count:
+                (salesData.totalOrders || 0) +
+                (salesData.totalSessions || 0) +
+                (playstation.totalSessions || 0) +
+                (computer.totalSessions || 0),
+        };
+    }
+
+    switch (reportType) {
+        case "sales": {
+            const [orderIds, prevOrderIds] = await Promise.all([
+                getReportEligibleOrderIds(orgId, { startDate, endDate }),
+                getReportEligibleOrderIds(orgId, { startDate: previousStartDate, endDate: previousEndDate }),
+            ]);
+            const [salesData, previousData, topProductsBySection, peakHours, staffPerformance] = await Promise.all([
+                getSalesReportData(organization, startDate, endDate, orderIds),
+                getSalesReportData(organization, previousStartDate, previousEndDate, prevOrderIds),
+                getTopProductsBySection(organization, startDate, endDate, orderIds),
+                getPeakHoursData(organization, startDate, endDate, orderIds),
+                getStaffPerformanceData(organization, startDate, endDate, orderIds),
+            ]);
+            return {
+                reportType,
+                startDate,
+                endDate,
+                data: {
+                    ...salesData,
+                    topProductsBySection,
+                    peakHours,
+                    staffPerformance,
+                    comparison: calculateComparison(salesData, previousData),
+                },
+                count: (salesData.totalOrders || 0) + (salesData.totalSessions || 0),
+            };
+        }
+        case "sessions": {
+            const [playstation, computer] = await Promise.all([
+                getSessionsDataByType(organization, startDate, endDate, "playstation"),
+                getSessionsDataByType(organization, startDate, endDate, "computer"),
+            ]);
+            return {
+                reportType,
+                startDate,
+                endDate,
+                data: { playstation, computer },
+                count: (playstation.totalSessions || 0) + (computer.totalSessions || 0),
+            };
+        }
+        case "financial": {
+            const [financial, payments] = await Promise.all([
+                getFinancialReportData(organization, startDate, endDate),
+                getPaymentsByMethodData(orgId, startDate, endDate).catch(() => null),
+            ]);
+            return {
+                reportType,
+                startDate,
+                endDate,
+                data: financial,
+                payments,
+                count: Number(financial.totalTransactions) || 0,
+            };
+        }
+        case "inventory": {
+            const inventory = await getInventoryReportData(organization);
+            return {
+                reportType,
+                startDate,
+                endDate,
+                data: inventory,
+                count: inventory.totalItems || 0,
+            };
+        }
+        case "peakHours": {
+            const peakHours = await getPeakHoursData(organization, startDate, endDate);
+            return { reportType, startDate, endDate, data: peakHours, count: 24 };
+        }
+        case "staffPerformance": {
+            const staff = await getStaffPerformanceData(organization, startDate, endDate);
+            return { reportType, startDate, endDate, data: staff, count: Array.isArray(staff) ? staff.length : 0 };
+        }
+        default:
+            return null;
+    }
+}
+
 // @desc    Export report to Excel
 // @route   GET /api/reports/export/excel
 // @access  Private
 export const exportReportToExcel = async (req, res) => {
     try {
-        const { reportType, ...filter } = req.query;
-        const { startDate, endDate } = getDateRange(filter, await reqTz(req));
-
-        let reportData;
-
-        switch (reportType) {
-            case "sales":
-            case "all":
-                // One shared eligible-order scan + parallel helpers (was 6 scans sequentially).
-                const periodDuration = endDate - startDate;
-                const previousStartDate = new Date(startDate.getTime() - periodDuration);
-                const previousEndDate = startDate;
-                const [exportOrderIds, exportPrevOrderIds] = await Promise.all([
-                    getReportEligibleOrderIds(getOrganizationId(req.user), { startDate, endDate }),
-                    getReportEligibleOrderIds(getOrganizationId(req.user), { startDate: previousStartDate, endDate: previousEndDate }),
-                ]);
-
-                const [salesData, previousData, topProductsBySection, peakHours, staffPerformance] = await Promise.all([
-                    getSalesReportData(req.user.organization, startDate, endDate, exportOrderIds),
-                    getSalesReportData(req.user.organization, previousStartDate, previousEndDate, exportPrevOrderIds),
-                    getTopProductsBySection(req.user.organization, startDate, endDate, exportOrderIds),
-                    getPeakHoursData(req.user.organization, startDate, endDate, exportOrderIds),
-                    getStaffPerformanceData(req.user.organization, startDate, endDate, exportOrderIds),
-                ]);
-                
-                reportData = {
-                    ...salesData,
-                    topProductsBySection,
-                    peakHours,
-                    staffPerformance,
-                    comparison: calculateComparison(salesData, previousData)
-                };
-                break;
-            case "financial":
-                reportData = await getFinancialReportData(
-                    req.user.organization,
-                    startDate,
-                    endDate
-                );
-                break;
-            case "inventory":
-                reportData = await getInventoryReportData(
-                    req.user.organization
-                );
-                break;
-            case "sessions":
-                // Get enhanced sessions data
-                const [playstationData, computerData] = await Promise.all([
-                    getSessionsDataByType(
-                        req.user.organization,
-                        startDate,
-                        endDate,
-                        'playstation'
-                    ),
-                    getSessionsDataByType(
-                        req.user.organization,
-                        startDate,
-                        endDate,
-                        'computer'
-                    ),
-                ]);
-                
-                reportData = {
-                    playstation: playstationData,
-                    computer: computerData
-                };
-                break;
-            case "peakHours":
-                reportData = await getPeakHoursData(
-                    req.user.organization,
-                    startDate,
-                    endDate
-                );
-                break;
-            case "staffPerformance":
-                reportData = await getStaffPerformanceData(
-                    req.user.organization,
-                    startDate,
-                    endDate
-                );
-                break;
-            default:
-                return res.status(400).json({
-                    success: false,
-                    message: "نوع التقرير غير صحيح",
-                });
+        const reportType = String(req.query.reportType || "sales");
+        if (!EXPORTABLE_REPORTS.has(reportType)) {
+            return res.status(400).json({ success: false, message: "نوع التقرير غير صحيح" });
         }
-
-        // Add date range info to report data
-        reportData.dateRange = {
-            startDate: startDate.toISOString(),
-            endDate: endDate.toISOString(),
-            exportDate: new Date().toISOString()
-        };
-
-        const buffer = await exportToExcel(reportData, reportType, { startDate, endDate });
-        const filename = generateFilename(reportType, { startDate, endDate }, "xlsx");
-
-        res.setHeader(
-            "Content-Type",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        );
-        res.setHeader(
-            "Content-Disposition",
-            `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(
-                filename
-            )}`
-        );
-        res.send(buffer);
+        const collected = await collectReportExportData(req, reportType);
+        const org = await loadExportOrganization(req);
+        const ctx = makeExportContext(org, reportType, collected.startDate, collected.endDate);
+        const model = buildReportModel(reportType, collected.data, ctx, { payments: collected.payments });
+        const buffer = await buildReportExcel(model, ctx);
+        const filename = `report-${EXPORT_FILENAME_BASE[reportType]}-${exportFileStamp(
+            collected.startDate,
+            collected.endDate
+        )}.xlsx`;
+        return sendExportFile(res, {
+            buffer,
+            filename,
+            contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            count: collected.count,
+        });
     } catch (error) {
         res.status(500).json({
             success: false,
             message: "خطأ في تصدير التقرير",
             error: error.message,
-            stack:
-                process.env.NODE_ENV === "development"
-                    ? error.stack
-                    : undefined,
+            stack: process.env.NODE_ENV === "development" ? error.stack : undefined,
         });
     }
 };
@@ -1298,117 +1422,113 @@ export const exportReportToExcel = async (req, res) => {
 // @access  Private
 export const exportReportToPDF = async (req, res) => {
     try {
-        const { reportType, ...filter } = req.query;
-        const { startDate, endDate } = getDateRange(filter, await reqTz(req));
-
-        let reportData;
-
-        switch (reportType) {
-            case "sales":
-            case "all":
-                // One shared eligible-order scan + parallel helpers (was 6 scans sequentially).
-                const periodDuration = endDate - startDate;
-                const previousStartDate = new Date(startDate.getTime() - periodDuration);
-                const previousEndDate = startDate;
-                const [exportOrderIds, exportPrevOrderIds] = await Promise.all([
-                    getReportEligibleOrderIds(getOrganizationId(req.user), { startDate, endDate }),
-                    getReportEligibleOrderIds(getOrganizationId(req.user), { startDate: previousStartDate, endDate: previousEndDate }),
-                ]);
-
-                const [salesData, previousData, topProductsBySection, peakHours, staffPerformance] = await Promise.all([
-                    getSalesReportData(req.user.organization, startDate, endDate, exportOrderIds),
-                    getSalesReportData(req.user.organization, previousStartDate, previousEndDate, exportPrevOrderIds),
-                    getTopProductsBySection(req.user.organization, startDate, endDate, exportOrderIds),
-                    getPeakHoursData(req.user.organization, startDate, endDate, exportOrderIds),
-                    getStaffPerformanceData(req.user.organization, startDate, endDate, exportOrderIds),
-                ]);
-                
-                reportData = {
-                    ...salesData,
-                    topProductsBySection,
-                    peakHours,
-                    staffPerformance,
-                    comparison: calculateComparison(salesData, previousData)
-                };
-                break;
-            case "financial":
-                reportData = await getFinancialReportData(
-                    req.user.organization,
-                    startDate,
-                    endDate
-                );
-                break;
-            case "inventory":
-                reportData = await getInventoryReportData(
-                    req.user.organization
-                );
-                break;
-            case "sessions":
-                // Get enhanced sessions data
-                const [playstationData, computerData] = await Promise.all([
-                    getSessionsDataByType(
-                        req.user.organization,
-                        startDate,
-                        endDate,
-                        'playstation'
-                    ),
-                    getSessionsDataByType(
-                        req.user.organization,
-                        startDate,
-                        endDate,
-                        'computer'
-                    ),
-                ]);
-                
-                reportData = {
-                    playstation: playstationData,
-                    computer: computerData
-                };
-                break;
-            case "peakHours":
-                reportData = await getPeakHoursData(
-                    req.user.organization,
-                    startDate,
-                    endDate
-                );
-                break;
-            case "staffPerformance":
-                reportData = await getStaffPerformanceData(
-                    req.user.organization,
-                    startDate,
-                    endDate
-                );
-                break;
-            default:
-                return res.status(400).json({
-                    success: false,
-                    message: "نوع التقرير غير صحيح",
-                });
+        const reportType = String(req.query.reportType || "sales");
+        if (!EXPORTABLE_REPORTS.has(reportType)) {
+            return res.status(400).json({ success: false, message: "نوع التقرير غير صحيح" });
         }
-
-        // Add date range info to report data
-        reportData.dateRange = {
-            startDate: startDate.toISOString(),
-            endDate: endDate.toISOString(),
-            exportDate: new Date().toISOString()
-        };
-
-        const arrayBuffer = await exportToPDF(reportData, reportType, { startDate, endDate });
-        const buffer = Buffer.from(arrayBuffer);
-        const filename = generateFilename(reportType, { startDate, endDate }, "pdf");
-
-        res.setHeader("Content-Type", "application/pdf");
-        res.setHeader(
-            "Content-Disposition",
-            `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(
-                filename
-            )}`
-        );
-        res.send(buffer);
+        const collected = await collectReportExportData(req, reportType);
+        const org = await loadExportOrganization(req);
+        const ctx = makeExportContext(org, reportType, collected.startDate, collected.endDate);
+        const model = buildReportModel(reportType, collected.data, ctx, { payments: collected.payments });
+        const buffer = await buildReportPdf(model, ctx);
+        const filename = `report-${EXPORT_FILENAME_BASE[reportType]}-${exportFileStamp(
+            collected.startDate,
+            collected.endDate
+        )}.pdf`;
+        return sendExportFile(res, {
+            buffer,
+            filename,
+            contentType: "application/pdf",
+            count: collected.count,
+        });
     } catch (error) {
         res.status(500).json({
             success: false,
             message: "خطأ في تصدير التقرير",
+            error: error.message,
+        });
+    }
+};
+
+// @desc    Export consumption report to PDF
+// @route   GET /api/reports/export/consumption/pdf
+// @access  Private
+export const exportConsumptionReportPDF = async (req, res) => {
+    try {
+        const { startDate: rawStart, endDate: rawEnd } = req.query;
+        if (!rawStart || !rawEnd) {
+            return res.status(400).json({ success: false, message: "startDate و endDate مطلوبان" });
+        }
+        const startDate = new Date(rawStart);
+        const endDate = new Date(rawEnd);
+        if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+            return res.status(400).json({ success: false, message: "صيغة التاريخ غير صالحة" });
+        }
+        const orgId = getOrganizationId(req.user);
+        const [payload, org, payments] = await Promise.all([
+            computeConsumptionReport(orgId, startDate, endDate),
+            loadExportOrganization(req),
+            getPaymentsByMethodData(orgId, startDate, endDate).catch(() => null),
+        ]);
+        if (!Object.keys(payload.data || {}).length) {
+            return res.status(404).json({ success: false, message: "لا توجد بيانات استهلاك للفترة المحددة" });
+        }
+        const ctx = makeExportContext(org, "consumption", startDate, endDate);
+        const model = buildReportModel("consumption", payload, ctx, { payments });
+        const buffer = await buildReportPdf(model, ctx);
+        const count = Object.values(payload.data).reduce((s, rows) => s + rows.length, 0);
+        return sendExportFile(res, {
+            buffer,
+            filename: `consumption-${exportFileStamp(startDate, endDate)}.pdf`,
+            contentType: "application/pdf",
+            count,
+        });
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: "خطأ في تصدير تقرير الاستهلاك",
+            error: error.message,
+        });
+    }
+};
+
+// @desc    Export consumption report to Excel
+// @route   GET /api/reports/export/consumption/excel
+// @access  Private
+export const exportConsumptionReportExcel = async (req, res) => {
+    try {
+        const { startDate: rawStart, endDate: rawEnd } = req.query;
+        if (!rawStart || !rawEnd) {
+            return res.status(400).json({ success: false, message: "startDate و endDate مطلوبان" });
+        }
+        const startDate = new Date(rawStart);
+        const endDate = new Date(rawEnd);
+        if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+            return res.status(400).json({ success: false, message: "صيغة التاريخ غير صالحة" });
+        }
+        const orgId = getOrganizationId(req.user);
+        const [payload, org, payments] = await Promise.all([
+            computeConsumptionReport(orgId, startDate, endDate),
+            loadExportOrganization(req),
+            getPaymentsByMethodData(orgId, startDate, endDate).catch(() => null),
+        ]);
+        if (!Object.keys(payload.data || {}).length) {
+            return res.status(404).json({ success: false, message: "لا توجد بيانات استهلاك للفترة المحددة" });
+        }
+        const ctx = makeExportContext(org, "consumption", startDate, endDate);
+        const model = buildReportModel("consumption", payload, ctx, { payments });
+        const buffer = await buildReportExcel(model, ctx);
+        const count = Object.values(payload.data).reduce((s, rows) => s + rows.length, 0);
+        return sendExportFile(res, {
+            buffer,
+            filename: `consumption-${exportFileStamp(startDate, endDate)}.xlsx`,
+            contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            count,
+        });
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: "خطأ في تصدير تقرير الاستهلاك",
             error: error.message,
         });
     }
@@ -1620,7 +1740,7 @@ const PAYMENT_MONEY_METHODS = ["cash", "card", "transfer", "e_wallet"];
 const PAYMENT_DRAWERS = ["cashier", "hall", "takeaway", "delivery", "safe"];
 
 // إجماليات المدفوعات حسب النوع والدرج داخل فترة: الدفعات الكاملة (payments)
-// + الدفعات الجزئية (paymentHistory) — مصدران منفصلان بلا ازدواج.
+// + الجزئية الموحدة (paymentHistory) + جلسات قديمة غير معكوسة (الازدواج يُنزع بالمفتاح).
 const getPaymentsByMethodData = async (organizationId, startDate, endDate, eligibleOrderIds = null) => {
     const [agg] = await Bill.aggregate([
         {
@@ -1639,6 +1759,8 @@ const getPaymentsByMethodData = async (organizationId, startDate, endDate, eligi
                     {
                         $match: {
                             "_p.timestamp": { $gte: startDate, $lte: endDate },
+                            // الرصيد من أصناف محذوفة ليس نقدًا جديدًا (منع ازدواج مع السجل الموحد)
+                            "_p.type": { $nin: ["credit", "credit-from-deleted-items"] },
                         },
                     },
                     {
@@ -1695,12 +1817,23 @@ const getPaymentsByMethodData = async (organizationId, startDate, endDate, eligi
                         },
                     },
                 ],
-                // أموال الجلسات (بلايستيشن/كمبيوتر): مخزن منفصل sessionPayments.payments
-                // بتاريخ paidAt — لا تُكرر في payments/paymentHistory (مثبت بالداتا)
+                // أموال الجلسات: تُحسب فقط الدفعات غير المعكوسة في payments/paymentHistory.
+                // الجزئي الحديث له سجل موحد (partial-session) والتسوية الكاملة لها دفعة أم
+                // بنفس المفتاح — عدّهما هنا ثانيةً كان يضاعف الإيراد. القديم بلا مفتاح يبقى.
                 session: [
-                    { $project: { _s: "$sessionPayments" } },
+                    {
+                        $project: {
+                            _s: "$sessionPayments",
+                            _mirrorKeys: {
+                                $concatArrays: [
+                                    { $map: { input: { $ifNull: ["$payments", []] }, as: "p", in: "$$p.idempotencyKey" } },
+                                    { $map: { input: { $ifNull: ["$paymentHistory", []] }, as: "h", in: "$$h.idempotencyKey" } },
+                                ],
+                            },
+                        },
+                    },
                     { $unwind: "$_s" },
-                    { $project: { _p: "$_s.payments" } },
+                    { $project: { _p: "$_s.payments", _mirrorKeys: 1 } },
                     { $unwind: "$_p" },
                     {
                         $match: {
@@ -1708,6 +1841,17 @@ const getPaymentsByMethodData = async (organizationId, startDate, endDate, eligi
                                 { "_p.paidAt": { $gte: startDate, $lte: endDate } },
                                 { "_p.paidAt": { $exists: false } },
                             ],
+                        },
+                    },
+                    {
+                        $match: {
+                            $expr: {
+                                $cond: [
+                                    { $in: [{ $ifNull: ["$_p.idempotencyKey", null] }, [null, ""]] },
+                                    true,
+                                    { $not: [{ $in: ["$_p.idempotencyKey", { $ifNull: ["$_mirrorKeys", []] }] }] },
+                                ],
+                            },
                         },
                     },
                     {
@@ -1729,6 +1873,34 @@ const getPaymentsByMethodData = async (organizationId, startDate, endDate, eligi
                                 },
                             },
                             total: { $sum: "$_p.amount" },
+                            count: { $sum: 1 },
+                        },
+                    },
+                ],
+                // المرتجعات خلال الفترة — تُخصم من التحصيل (نفس منطق الوردية)
+                refunds: [
+                    { $project: { _r: "$refunds" } },
+                    { $unwind: "$_r" },
+                    { $match: { "_r.timestamp": { $gte: startDate, $lte: endDate } } },
+                    {
+                        $group: {
+                            _id: {
+                                m: {
+                                    $cond: [
+                                        { $in: ["$_r.method", PAYMENT_MONEY_METHODS] },
+                                        "$_r.method",
+                                        "other",
+                                    ],
+                                },
+                                d: {
+                                    $cond: [
+                                        { $in: ["$_r.drawer", PAYMENT_DRAWERS] },
+                                        "$_r.drawer",
+                                        "safe",
+                                    ],
+                                },
+                            },
+                            total: { $sum: "$_r.amount" },
                             count: { $sum: 1 },
                         },
                     },
@@ -1769,6 +1941,17 @@ const getPaymentsByMethodData = async (organizationId, startDate, endDate, eligi
         total += t;
         count += c;
     }
+    // خصم المرتجعات من التحصيل حسب الطريقة/الدرج (اتساقًا مع الوردية والسجل المالي)
+    let refundsTotal = 0;
+    for (const bucket of (agg && agg.refunds) || []) {
+        const mKey = PAYMENT_MONEY_METHODS.includes(bucket._id && bucket._id.m) ? bucket._id.m : "other";
+        const dKey = PAYMENT_DRAWERS.includes(bucket._id && bucket._id.d) ? bucket._id.d : "safe";
+        const t = Number(bucket.total) || 0;
+        methods[mKey].total -= t;
+        drawers[dKey].total -= t;
+        total -= t;
+        refundsTotal += t;
+    }
     // أموال الأصناف غير المعكوسة فاتوريًا: بند بهيستوري بعيد زمنيًا (>60ث) عن أي
     // سجل فاتوري = مال حقيقي مستقل (القريب = علامة ترحيل مكررة تُتجاهل).
     // يغطي: اليتيم (بلا سجلات) + المختلط (داخل فواتير لها A/B).
@@ -1799,6 +1982,8 @@ const getPaymentsByMethodData = async (organizationId, startDate, endDate, eligi
     for (const b of scopedBills) {
         const abTimes = [];
         for (const p of b.payments || []) {
+            // الرصيد ليس دفعة — لا يدخل بصمة المرآة
+            if (p.type === 'credit' || p.type === 'credit-from-deleted-items') continue;
             const t = new Date(p.timestamp).getTime();
             if (!Number.isNaN(t)) abTimes.push(t);
         }
@@ -1812,6 +1997,8 @@ const getPaymentsByMethodData = async (organizationId, startDate, endDate, eligi
                 const amt = Number(h.amount) || 0;
                 if (amt > 0) histSum += amt;
                 if (!(amt > 0)) continue;
+                // ترحيل إعادة التوزيع ليس نقدًا جديدًا (المال في السجل الموحد أصلًا)
+                if (h.type === 'redistribution') continue;
                 const t = new Date(h.timestamp || h.paidAt).getTime();
                 if (!Number.isNaN(t)) {
                     if (t < startMs || t > endMs) continue;
@@ -1889,7 +2076,7 @@ const getPaymentsByMethodData = async (organizationId, startDate, endDate, eligi
         { $group: { _id: null, outstanding: { $sum: "$remaining" } } },
     ]);
     const outstanding = Number(ost?.outstanding) || 0;
-    return { methods, drawers, deliveryFees, discounts, outstanding, total, count };
+    return { methods, drawers, deliveryFees, discounts, outstanding, total, count, refundsTotal };
 };
 
 const getInventoryReportData = async (organization) => {

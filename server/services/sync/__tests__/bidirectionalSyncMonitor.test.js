@@ -1,3 +1,4 @@
+import { describe, it, test, expect, beforeEach, afterEach } from "vitest";
 import { BidirectionalSyncMonitor } from "../bidirectionalSyncMonitor.js";
 import syncConfig from "../../../config/syncConfig.js";
 

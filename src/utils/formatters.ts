@@ -21,6 +21,13 @@ export const collationLocale = (lang?: string): string => {
 };
 
 /**
+ * Normalizes a locale to its base language, falling back to the current UI
+ * language so digits/currency follow the app language when no locale is passed.
+ */
+const resolveLocale = (locale?: string): string =>
+    (locale || i18n.language || 'ar').split('-')[0].toLowerCase();
+
+/**
  * تحويل الأرقام الإنجليزية إلى العربية
  */
 const convertToArabicNumbers = (str: string): string => {
@@ -78,13 +85,14 @@ export const getShortBillNumber = (num: any): string => {
 /**
  * Get currency symbol based on currency code and language
  */
-export const getCurrencySymbol = (currencyCode: string, language: string = 'ar'): string => {
+export const getCurrencySymbol = (currencyCode: string, language?: string): string => {
+    const lang = resolveLocale(language);
     const currencyData = CURRENCY_SYMBOLS[currencyCode];
     if (!currencyData) return currencyCode;
     
     // Try to get symbol for the requested language, fallback to 'en', then 'ar'
-    if (language in currencyData) {
-        return currencyData[language as keyof typeof currencyData];
+    if (lang in currencyData) {
+        return currencyData[lang as keyof typeof currencyData];
     }
     
     // Fallback: try 'en' first, then 'ar'
@@ -96,15 +104,16 @@ export const getCurrencySymbol = (currencyCode: string, language: string = 'ar')
  * وإذا كانت موجودة تظهر رقمين فقط بعد العلامة العشرية
  * مع دعم تحويل الأرقام حسب اللغة
  */
-export const formatDecimal = (value: number | string | null | undefined, locale: string = 'ar'): string => {
+export const formatDecimal = (value: number | string | null | undefined, locale?: string): string => {
+    const l = resolveLocale(locale);
     if (value === null || value === undefined || value === '') {
-        return locale === 'ar' ? '٠' : '0';
+        return l === 'ar' ? '٠' : '0';
     }
 
     const numValue = typeof value === 'string' ? parseFloat(value) : value;
 
     if (isNaN(numValue)) {
-        return locale === 'ar' ? '٠' : '0';
+        return l === 'ar' ? '٠' : '0';
     }
 
     // تحويل الرقم إلى رقمين عشريين
@@ -114,7 +123,7 @@ export const formatDecimal = (value: number | string | null | undefined, locale:
     const trimmed = formatted.replace(/\.?0+$/, '');
 
     // تحويل الأرقام إلى العربية إذا كانت اللغة عربية
-    return locale === 'ar' ? convertToArabicNumbers(trimmed) : trimmed;
+    return l === 'ar' ? convertToArabicNumbers(trimmed) : trimmed;
 };
 
 /**
@@ -128,17 +137,18 @@ export const formatDecimal = (value: number | string | null | undefined, locale:
  */
 export const formatCurrency = (
   value: number | string | null | undefined, 
-  locale: string = 'ar',
+  locale?: string,
   currency?: string
 ): string => {
-    const formatted = formatDecimal(value, locale);
+    const l = resolveLocale(locale);
+    const formatted = formatDecimal(value, l);
     
     // Get currency from localStorage if not provided
     // This ensures all currency displays use the organization's currency setting
     const currencyToUse = currency || localStorage.getItem('organizationCurrency') || 'EGP';
     
     // Get currency symbol based on language
-    const currencySymbol = getCurrencySymbol(currencyToUse, locale);
+    const currencySymbol = getCurrencySymbol(currencyToUse, l);
     
     // الرقم على اليسار والعملة على اليمين في جميع اللغات
     return `${formatted} ${currencySymbol}`;
@@ -148,7 +158,7 @@ export const formatCurrency = (
  * تنسيق الأرقام العشرية مع إضافة وحدة القياس
  * مع دعم تحويل الأرقام حسب اللغة
  */
-export const formatQuantity = (value: number | string | null | undefined, unit: string = '', locale: string = 'ar'): string => {
+export const formatQuantity = (value: number | string | null | undefined, unit: string = '', locale?: string): string => {
     const formatted = formatDecimal(value, locale);
     return unit ? `${formatted} ${unit}` : formatted;
 };
@@ -156,9 +166,9 @@ export const formatQuantity = (value: number | string | null | undefined, unit: 
 /**
  * نص عدد الفواتير بصيغة الجمع الصحيحة حسب اللغة (فاتورة/فاتورتان/فواتير...).
  */
-export const billsCountLabel = (count: number | undefined | null, locale: string = 'ar'): string => {
+export const billsCountLabel = (count: number | undefined | null, locale?: string): string => {
     const n = Math.max(0, Math.floor(Number(count) || 0));
-    const l = (locale || 'ar').split('-')[0].toLowerCase();
+    const l = resolveLocale(locale);
     const num = formatDecimal(n, l);
     if (l === 'ar') {
         if (n === 0) return 'لا فواتير';

@@ -80,10 +80,11 @@ export async function runHourlyDigest() {
                 } catch {}
                 const range = new Date(since);
                 const hh = String(range.getHours()).padStart(2, "0");
-                const title = { ar: `ملخص الساعة ${hh}`, en: `Hour ${hh} summary` };
+                const title = { ar: `ملخص الساعة ${hh}`, en: `Hour ${hh} summary`, fr: `Résumé de l'heure ${hh}` };
                 const message = {
                     ar: `${orders} طلب • ${paidCount} فاتورة مدفوعة (${paidTotal}) • ${sessions} جلسة`,
                     en: `${orders} orders • ${paidCount} bills paid (${paidTotal}) • ${sessions} sessions`,
+                    fr: `${orders} commandes • ${paidCount} factures payées (${paidTotal}) • ${sessions} sessions`,
                 };
                 await NotificationService.createNotification(
                     {
@@ -100,6 +101,7 @@ export async function runHourlyDigest() {
                             translations: {
                                 ar: { title: title.ar, message: message.ar },
                                 en: { title: title.en, message: message.en },
+                                fr: { title: title.fr, message: message.fr },
                             },
                         },
                         expiresAt: new Date(Date.now() + 7 * 24 * HOUR),
@@ -168,6 +170,7 @@ export async function runSmartAlerts() {
                                         translations: {
                                             ar: { title: "طاولة بلا نشاط", message: `طاولة ${t.number ?? ""} مشغولة منذ ${idleMin} دقيقة بلا طلب جديد` },
                                             en: { title: "Idle table", message: `Table ${t.number ?? ""} occupied for ${idleMin} min with no new order` },
+                                            fr: { title: "Table inactive", message: `Table ${t.number ?? ""} occupée depuis ${idleMin} min sans nouvelle commande` },
                                         },
                                     },
                                     expiresAt: new Date(now + 24 * HOUR),

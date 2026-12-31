@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { AlertTriangle, X } from 'lucide-react';
 
 interface ConfirmDialogProps {
@@ -18,12 +19,15 @@ const ConfirmDialog = ({
   onConfirm,
   title,
   message,
-  confirmText = 'تأكيد',
-  cancelText = 'إلغاء',
+  confirmText,
+  cancelText,
   type = 'danger',
   loading = false,
 }: ConfirmDialogProps) => {
+  const { t } = useTranslation();
   if (!isOpen) return null;
+  const finalConfirmText = confirmText || t('common.confirm');
+  const finalCancelText = cancelText || t('common.cancel');
 
   const getColors = () => {
     switch (type) {
@@ -91,7 +95,7 @@ const ConfirmDialog = ({
             className="flex-1 px-4 py-3 border-2 border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-700 transition-all duration-200 font-semibold hover:scale-105"
             disabled={loading}
           >
-            {cancelText}
+            {finalCancelText}
           </button>
           <button
             onClick={onConfirm}
@@ -101,10 +105,10 @@ const ConfirmDialog = ({
             {loading ? (
               <>
                 <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                <span>جاري الحذف...</span>
+                <span>{t('common.deleting')}</span>
               </>
             ) : (
-              confirmText
+              finalConfirmText
             )}
           </button>
         </div>

@@ -11,6 +11,7 @@ import ModalPortal from '../ModalPortal';
 import PriceEditModal from './PriceEditModal';
 import { useApp } from '../../context/AppContext';
 import { canEditItemPrice, canApplyManualDiscount } from '../../utils/permissionHelper';
+import { safeGetJSON } from '../../utils/safeStorage';
 import { printBill } from '../../utils/printBill';
 import type { LocalOrderItem } from './tableHelpers';
 import { PaymentMethodSelect } from '../ui/PaymentMethodSelect';
@@ -102,7 +103,7 @@ const BillItemsEditModal: React.FC<Props> = ({ isOpen, onClose, bill, menuItems,
         }
       } catch {}
       try {
-        const local = JSON.parse(localStorage.getItem('deliveryZones') || '[]');
+        const local = safeGetJSON<any[] | null>('deliveryZones', null);
         if (alive && Array.isArray(local)) setCustZones(local.filter((z: any) => z && z.name));
       } catch {}
     })();

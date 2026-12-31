@@ -1,7 +1,7 @@
 import { API_BASE_URL as RESOLVED_API_BASE_URL, isDesktopApp } from '../../utils/apiBase';
 import { getInstanceId } from '../../utils/instanceId';
 import { isMobileDevice } from '../../utils/deviceDetect';
-import { safeGet } from '../../utils/safeStorage';
+import { safeGet, safeRemove, safeSet } from '../../utils/safeStorage';
 
 // Desktop app: use the page origin (127.0.0.1) - Chromium cannot reach
 // 'localhost' (resolves to ::1) when the server binds 127.0.0.1
@@ -47,9 +47,7 @@ class ApiClient {
     const clean = String(baseURL || '').trim().replace(/\/+$/, '');
     if (!clean) return;
     this.baseURL = `${clean}/api`;
-    try {
-      window.localStorage.setItem('bomba_server_url', clean);
-    } catch {}
+    safeSet('bomba_server_url', clean);
   }
 
   async request<T>(
@@ -106,16 +104,16 @@ class ApiClient {
               return { success: false, message: data.message || 'بيانات الدخول غير صحيحة' };
             }
             if (response.status === 401 && retryOn401) {
-              const refreshToken = localStorage.getItem('refreshToken');
+              const refreshToken = safeGet('refreshToken');
               if (refreshToken && !this.refreshPromise) {
                 this.refreshPromise = (async () => {
                   try {
                     const refreshResponse = await this.refreshToken(refreshToken);
                     if (refreshResponse.success && refreshResponse.data?.token) {
                       this.setToken(refreshResponse.data.token);
-                      localStorage.setItem('token', refreshResponse.data.token);
+                      safeSet('token', refreshResponse.data.token);
                       if (refreshResponse.data.refreshToken) {
-                        localStorage.setItem('refreshToken', refreshResponse.data.refreshToken);
+                        safeSet('refreshToken', refreshResponse.data.refreshToken);
                       }
                       return true;
                     } else {
@@ -145,7 +143,7 @@ class ApiClient {
               console.error('API Error Response:', { status: response.status, statusText: response.statusText, data });
             }
             const innerErr = (data as any)?.data ?? data;
-            return { success: false, message: data.error || data.message || `خطأ ${response.status}: ${response.statusText}`, errors: data.errors || innerErr?.errors, details: data.details || innerErr?.details, data: innerErr };
+            return { success: false, message: data.error || data.message || `خطأ ${response.status}: ${response.statusText}`, code: (data as any)?.code, errors: data.errors || innerErr?.errors, details: data.details || innerErr?.details, data: innerErr };
           }
           // invalidate bill cache on any billing/order/session mutation — keeps getBill fast but fresh
           try {
@@ -241,18 +239,18 @@ class ApiClient {
 
   setToken(token: string) {
     this.token = token;
-    localStorage.setItem('token', token); // للكاش عبر التبويبات/إعادة التحميل
+    safeSet('token', token); // للكاش عبر التبويبات/إعادة التحميل
   }
 
   clearToken() {
     this.token = null;
-    localStorage.removeItem('token');
-    localStorage.removeItem('refreshToken');
+    safeRemove('token');
+    safeRemove('refreshToken');
     this.refreshPromise = null;
   }
 
   getToken(): string | null {
-    if (!this.token) this.token = localStorage.getItem('token');
+    if (!this.token) this.token = safeGet('token');
     return this.token;
   }
 
